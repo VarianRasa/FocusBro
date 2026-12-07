@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/music_track.dart';
+import '../utils/platform_file_helper.dart';
+import '../utils/platform_info.dart';
 import 'audio_equalizer_service.dart';
 import 'music_history_service.dart';
 
@@ -509,6 +511,13 @@ class MusicService extends ChangeNotifier {
       // Play the track
       if (track.source == MusicSource.asset) {
         await _musicPlayer.play(ap.AssetSource(track.filePath));
+      } else if (PlatformInfo.isWeb) {
+        final bytes = await PlatformFileHelper.readFileBytes(track.filePath);
+        if (bytes != null) {
+          await _musicPlayer.play(ap.BytesSource(bytes));
+        } else {
+          await _musicPlayer.play(ap.UrlSource(track.filePath));
+        }
       } else {
         await _musicPlayer.play(ap.DeviceFileSource(track.filePath));
       }

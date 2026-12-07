@@ -48,24 +48,31 @@ class AppDiagnosticsService {
 
   Future<AppDiagnosticsSnapshot> collect() async {
     await _cloudSync.initialize();
-    final readiness = await _cloudSync.getBackendReadiness();
+    final observability = _observability.getStatusSnapshot();
+    final firebaseReady = observability['firebase_initialized'] == true;
+    final authAvailable = _cloudSync.isAuthAvailable;
+    final missingItems = <String>[
+      if (!firebaseReady) 'Firebase initialization',
+      if (!authAvailable) 'Firebase Auth availability',
+    ];
 
     return AppDiagnosticsSnapshot(
       generatedAt: DateTime.now(),
-      observability: _observability.getStatusSnapshot(),
+      observability: observability,
       cloudSync: {
-        'provider': readiness.provider.name,
-        'provider_label': readiness.provider.displayName,
-        'remote_backend_configured': readiness.remoteBackendConfigured,
-        'missing_items': readiness.missingItems,
-        'missing_items_count': readiness.missingItems.length,
-        'project_id': readiness.projectId ?? 'not_available',
-        'endpoint': readiness.endpoint ?? 'not_available',
+        'provider': authAvailable ? 'firebase' : 'localSnapshot',
+        'provider_label':
+            authAvailable ? 'Firebase Cloud Sync' : 'Local Storage Only',
+        'remote_backend_configured': firebaseReady && authAvailable,
+        'missing_items': missingItems,
+        'missing_items_count': missingItems.length,
+        'project_id': observability['project_id'] ?? 'not_available',
+        'endpoint': authAvailable ? 'firestore' : 'not_available',
         'is_authenticated': _cloudSync.isAuthenticated,
         'is_syncing': _cloudSync.isSyncing,
-        'auto_sync_enabled': _cloudSync.isAutoSyncEnabled,
+        'auto_sync_enabled': authAvailable,
         'last_sync_time': _cloudSync.lastSyncTime?.toIso8601String(),
-        'last_status_message': _cloudSync.lastStatusMessage,
+        'last_status_message': _cloudSync.currentStatusMessage,
       },
       cache: _cache.getCacheInfo(),
       appDatabaseInitialized: AppInitializationService().isInitialized,

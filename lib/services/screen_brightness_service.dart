@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/error_handler.dart';
+import '../utils/platform_info.dart';
 
 /// Service for managing screen brightness during focus sessions
 class ScreenBrightnessService extends ChangeNotifier {
@@ -59,6 +60,10 @@ class ScreenBrightnessService extends ChangeNotifier {
 
   /// Get current system brightness
   Future<void> _getCurrentBrightness() async {
+    if (PlatformInfo.isWeb) {
+      _originalBrightness = 0.5;
+      return;
+    }
     try {
       final currentBrightness = await ScreenBrightness().current;
       if (!_isDimmed) {
@@ -74,7 +79,7 @@ class ScreenBrightnessService extends ChangeNotifier {
 
   /// Enable screen dimming for focus mode
   Future<bool> enableDimming() async {
-    if (!_isInitialized || _isDimmed) return false;
+    if (!_isInitialized || _isDimmed || PlatformInfo.isWeb) return false;
 
     try {
       // Store current brightness before dimming
@@ -184,6 +189,7 @@ class ScreenBrightnessService extends ChangeNotifier {
 
   /// Reset brightness to system default
   Future<void> resetToSystemBrightness() async {
+    if (PlatformInfo.isWeb) return;
     try {
       await ScreenBrightness().resetScreenBrightness();
       _isDimmed = false;
@@ -196,6 +202,7 @@ class ScreenBrightnessService extends ChangeNotifier {
 
   /// Check if brightness control is available
   Future<bool> isBrightnessControlAvailable() async {
+    if (PlatformInfo.isWeb) return false;
     try {
       await ScreenBrightness().current;
       return true;

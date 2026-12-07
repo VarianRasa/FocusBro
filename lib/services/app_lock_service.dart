@@ -5,6 +5,7 @@ import 'package:local_auth/local_auth.dart';
 import 'package:crypto/crypto.dart';
 import 'package:sqflite/sqflite.dart';
 import '../services/database_helper.dart'; // Import DatabaseHelper
+import '../utils/platform_info.dart';
 
 class AppLockService extends ChangeNotifier {
   static AppLockService? _instance;
@@ -175,6 +176,11 @@ class AppLockService extends ChangeNotifier {
 
   /// Check biometric availability
   Future<void> _checkBiometricAvailability() async {
+    if (PlatformInfo.isWeb) {
+      _biometricAvailable = false;
+      _availableBiometrics = [];
+      return;
+    }
     try {
       _biometricAvailable = await _localAuth.canCheckBiometrics;
       if (_biometricAvailable) {

@@ -1,7 +1,10 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:permission_handler/permission_handler.dart';
+import 'package:permission_handler/permission_handler.dart'
+    hide openAppSettings;
+import 'package:permission_handler/permission_handler.dart' as ph
+    show openAppSettings;
 import 'package:device_info_plus/device_info_plus.dart';
+import '../utils/platform_info.dart';
 
 class PermissionsService extends ChangeNotifier {
   static PermissionsService? _instance;
@@ -55,30 +58,32 @@ class PermissionsService extends ChangeNotifier {
 
   /// Get list of relevant permissions for the app
   List<Permission> _getRelevantPermissions() {
-    final permissions = <Permission>[];
+    if (PlatformInfo.isWeb) {
+      return [
+        Permission.notification,
+        Permission.microphone,
+      ];
+    }
 
-    // Common permissions
-    permissions.addAll([
-      Permission.storage,
+    final permissions = <Permission>[
       Permission.notification,
-      Permission.audio,
       Permission.microphone,
-    ]);
+    ];
 
-    // Android specific permissions
-    if (Platform.isAndroid) {
+    if (PlatformInfo.isAndroid) {
       permissions.addAll([
+        Permission.storage,
+        Permission.audio,
         Permission.accessNotificationPolicy,
         Permission.systemAlertWindow,
         Permission.manageExternalStorage,
         Permission.requestInstallPackages,
         Permission.scheduleExactAlarm,
       ]);
-    }
-
-    // iOS specific permissions
-    if (Platform.isIOS) {
+    } else if (PlatformInfo.isIOS) {
       permissions.addAll([
+        Permission.storage,
+        Permission.audio,
         Permission.appTrackingTransparency,
         Permission.criticalAlerts,
       ]);
@@ -141,8 +146,9 @@ class PermissionsService extends ChangeNotifier {
 
   /// Open app settings
   Future<bool> openAppSettings() async {
+    if (PlatformInfo.isWeb) return false;
     try {
-      return await openAppSettings();
+      return await ph.openAppSettings();
     } catch (e) {
       debugPrint('PermissionsService: Error opening app settings: $e');
       return false;
@@ -280,19 +286,32 @@ class PermissionsService extends ChangeNotifier {
     try {
       final info = <String, String>{};
 
-      if (Platform.isAndroid) {
+      if (PlatformInfo.isAndroid) {
         final androidInfo = await _deviceInfo.androidInfo;
         info['Platform'] = 'Android';
         info['Version'] = androidInfo.version.release;
         info['SDK'] = androidInfo.version.sdkInt.toString();
         info['Model'] = androidInfo.model;
         info['Manufacturer'] = androidInfo.manufacturer;
-      } else if (Platform.isIOS) {
+      } else if (PlatformInfo.isIOS) {
         final iosInfo = await _deviceInfo.iosInfo;
         info['Platform'] = 'iOS';
         info['Version'] = iosInfo.systemVersion;
         info['Model'] = iosInfo.model;
         info['Name'] = iosInfo.name;
+      } else if (PlatformInfo.isWindows) {
+        final windowsInfo = await _deviceInfo.windowsInfo;
+        info['Platform'] = 'Windows';
+        info['Computer'] = windowsInfo.computerName;
+        info['Build'] = windowsInfo.buildNumber.toString();
+        info['Product'] = windowsInfo.productName;
+      } else if (PlatformInfo.isWeb) {
+        final webInfo = await _deviceInfo.webBrowserInfo;
+        info['Platform'] = 'Web';
+        info['Browser'] = webInfo.browserName.name;
+        info['UserAgent'] = webInfo.userAgent ?? 'Unknown';
+      } else {
+        info['Platform'] = PlatformInfo.operatingSystem;
       }
 
       return info;

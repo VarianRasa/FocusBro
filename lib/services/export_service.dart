@@ -1,10 +1,8 @@
 import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:csv/csv.dart';
+import '../utils/platform_file_helper.dart';
 
 /// Enhanced Export Service for FocusBro analytics and data
 class ExportService {
@@ -307,15 +305,17 @@ class ExportService {
   }) async {
     try {
       if (kIsWeb) {
-        // For web, trigger download
-        await _downloadFileWeb(content, fileName, mimeType);
+        await PlatformFileHelper.saveOrDownloadBytes(
+          Uint8List.fromList(utf8.encode(content)),
+          fileName,
+          mimeType: mimeType,
+        );
         return true;
       } else {
-        // For mobile/desktop, save and share
-        final file = await _saveToFile(content, fileName, customPath);
-        if (file != null) {
+        final filePath = await _saveToFile(content, fileName, customPath);
+        if (filePath != null) {
           await Share.shareXFiles(
-            [XFile(file.path)],
+            [XFile(filePath)],
             text: 'FocusBro Analytics Export: $fileName',
           );
           return true;
@@ -329,32 +329,19 @@ class ExportService {
   }
 
   /// Save content to file
-  Future<File?> _saveToFile(
+  Future<String?> _saveToFile(
       String content, String fileName, String? customPath) async {
     try {
-      Directory directory;
-      if (customPath != null) {
-        directory = Directory(customPath);
-      } else {
-        directory = await getApplicationDocumentsDirectory();
-      }
-
-      final file = File('${directory.path}/$fileName');
-      await file.writeAsString(content);
-      return file;
+      final dirPath =
+          customPath ?? await PlatformFileHelper.getDocumentsDirectoryPath();
+      if (dirPath == null) return null;
+      final filePath = '$dirPath/$fileName';
+      await PlatformFileHelper.writeStringToFile(filePath, content);
+      return filePath;
     } catch (e) {
       debugPrint('ExportService: Save to file failed: $e');
       return null;
     }
-  }
-
-  /// Download file for web platform
-  Future<void> _downloadFileWeb(
-      String content, String fileName, String mimeType) async {
-    // This would be implemented with web-specific download functionality
-    // For now, we'll copy to clipboard as fallback
-    await Clipboard.setData(ClipboardData(text: content));
-    debugPrint('ExportService: Content copied to clipboard (web fallback)');
   }
 
   /// Get export statistics

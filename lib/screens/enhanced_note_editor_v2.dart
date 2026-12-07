@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:file_picker/file_picker.dart';
@@ -11,6 +11,7 @@ import '../widgets/voice_note_player.dart';
 import '../widgets/rich_text_editor.dart';
 import '../services/voice_notes_service.dart';
 import '../services/voice_recording_service.dart';
+import '../utils/platform_file_helper.dart';
 
 /// Enhanced Note Editor with Priority 2 features:
 /// - File attachments
@@ -563,9 +564,7 @@ class _EnhancedNoteEditorV2State extends State<EnhancedNoteEditorV2> {
   }
 
   Widget _buildImagePreview(NoteAttachment attachment, ThemeData theme) {
-    final file = File(attachment.filePath);
-
-    if (!file.existsSync()) {
+    if (!kIsWeb && !PlatformFileHelper.fileExistsSync(attachment.filePath)) {
       return Container(
         width: 80,
         height: 80,
@@ -581,8 +580,8 @@ class _EnhancedNoteEditorV2State extends State<EnhancedNoteEditorV2> {
       );
     }
 
-    return Image.file(
-      file,
+    return PlatformFileHelper.buildLocalImage(
+      attachment.filePath,
       width: 80,
       height: 80,
       fit: BoxFit.cover,
@@ -640,8 +639,8 @@ class _EnhancedNoteEditorV2State extends State<EnhancedNoteEditorV2> {
                 ),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(16),
-                  child: Image.file(
-                    File(attachment.filePath),
+                  child: PlatformFileHelper.buildLocalImage(
+                    attachment.filePath,
                     fit: BoxFit.contain,
                     errorBuilder: (context, error, stackTrace) {
                       return Container(
@@ -974,9 +973,12 @@ class _EnhancedNoteEditorV2State extends State<EnhancedNoteEditorV2> {
   }
 
   Future<void> _addVoiceNoteAsAttachment(VoiceNote voiceNote) async {
-    final file = File(voiceNote.audioFilePath);
-    if (!await file.exists()) {
-      throw Exception('Voice note audio file not found');
+    int fileSize = 0;
+    if (!kIsWeb && !voiceNote.audioFilePath.startsWith('blob:')) {
+      if (!await PlatformFileHelper.fileExists(voiceNote.audioFilePath)) {
+        throw Exception('Voice note audio file not found');
+      }
+      fileSize = await PlatformFileHelper.fileLength(voiceNote.audioFilePath);
     }
 
     if (widget.note == null) {
@@ -985,7 +987,7 @@ class _EnhancedNoteEditorV2State extends State<EnhancedNoteEditorV2> {
         noteId: 'temp',
         fileName: '${voiceNote.title}.aac',
         filePath: voiceNote.audioFilePath,
-        fileSize: await file.length(),
+        fileSize: fileSize,
         fileType: 'audio/aac',
         createdAt: voiceNote.createdAt,
       );
@@ -1002,7 +1004,7 @@ class _EnhancedNoteEditorV2State extends State<EnhancedNoteEditorV2> {
           filePath: voiceNote.audioFilePath,
           fileName: '${voiceNote.title}.aac',
           fileType: 'audio/aac',
-          fileSize: await file.length(),
+          fileSize: fileSize,
         );
 
         if (attachment != null) {
@@ -1111,10 +1113,22 @@ class _EnhancedNoteEditorV2State extends State<EnhancedNoteEditorV2> {
       final pickedFile = await picker.pickImage(source: source);
 
       if (pickedFile != null) {
+        String resolvedPath = pickedFile.path;
+        int? fileSize;
+        if (kIsWeb) {
+          final bytes = await pickedFile.readAsBytes();
+          fileSize = bytes.length;
+          resolvedPath =
+              PlatformFileHelper.registerMemoryFile(pickedFile.name, bytes);
+        }
+        final ext = pickedFile.name.contains('.')
+            ? pickedFile.name.split('.').last
+            : 'png';
         await _addAttachment(
-          filePath: pickedFile.path,
+          filePath: resolvedPath,
           fileName: pickedFile.name,
-          fileType: 'image/${pickedFile.path.split('.').last}',
+          fileType: 'image/$ext',
+          fileSize: fileSize,
         );
       }
     } catch (e) {
@@ -1128,12 +1142,19 @@ class _EnhancedNoteEditorV2State extends State<EnhancedNoteEditorV2> {
 
   Future<void> _pickFile() async {
     try {
-      final result = await FilePicker.platform.pickFiles();
+      final result = await FilePicker.platform.pickFiles(withData: kIsWeb);
 
       if (result != null && result.files.isNotEmpty) {
         final file = result.files.first;
+        final resolvedPath = file.path ??
+            (file.bytes != null
+                ? PlatformFileHelper.registerMemoryFile(file.name, file.bytes!)
+                : null);
+        if (resolvedPath == null) {
+          throw Exception('Selected file path unavailable');
+        }
         await _addAttachment(
-          filePath: file.path!,
+          filePath: resolvedPath,
           fileName: file.name,
           fileType:
               file.extension != null ? 'application/${file.extension}' : null,

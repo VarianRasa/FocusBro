@@ -4,7 +4,7 @@ Tanggal audit: 2026-06-15
 
 ## Status Ringkas
 
-FocusBro belum siap untuk production release, tetapi sudah bisa diarahkan ke jalur release yang aman. Perubahan lokal pada tahap ini hanya menutup risiko release build memakai debug signing dan menambahkan pemeriksaan konfigurasi Android/Firebase.
+FocusBro belum siap untuk public Android release. Gradle kini menolak build `release` tanpa keystore khusus, tetapi GitHub Actions environment/tag protections dan key backup/recovery masih perlu disiapkan oleh owner. Belum ada APK release yang diterbitkan.
 
 Tidak ada perubahan Firebase remote, Play Store upload, production deploy, atau keystore asli.
 
@@ -25,32 +25,27 @@ Rekomendasi package produksi: gunakan reverse-DNS milik owner, misalnya `com.foc
 
 ## Signing
 
-Sebelum tahap ini, release build memakai:
+Release build tidak pernah memakai debug signing. Gradle membaca `android/key.properties` dan hanya memasang `signingConfigs.release` jika keempat properti berikut terisi: `storeFile`, `storePassword`, `keyAlias`, dan `keyPassword`. Jika task release dijalankan tanpa properti lengkap, konfigurasi berhenti dengan error. Contoh aman tersedia di `android/key.properties.example`; file properti dan keystore harus tetap tidak terlacak.
 
-```gradle
-signingConfig signingConfigs.debug
-```
+### GitHub APK releases
 
-Itu tidak aman untuk distribusi. Konfigurasi sekarang membaca `android/key.properties` bila file itu ada, memvalidasi empat key wajib, dan hanya memasang `signingConfigs.release` jika konfigurasi signing lengkap. Jika file signing belum ada, release build tidak memakai debug key.
+Pushed canonical tags `vX.Y.Z` memicu `.github/workflows/android-release.yml`. Workflow memvalidasi versi tanpa leading zero, membangun APK dengan Flutter `3.44.8`, membuat checksum SHA-256, dan menerbitkan aset ke GitHub Releases. APK bernama `focusbro-<version>-android.apk`; checksum berada di berkas `.sha256` yang berdampingan.
 
-File rahasia yang tidak boleh masuk repo:
+Owner harus melakukan langkah berikut sebelum rilis publik:
 
-- `android/key.properties`
-- `android/app/*.jks`
-- `android/app/*.keystore`
+1. Buat upload keystore baru di lingkungan aman. Simpan backup terenkripsi di secure storage yang disetujui dan dokumentasikan owner serta prosedur pemulihan. Kehilangan key menghalangi update APK yang sudah dipasang langsung.
+2. Buat GitHub Actions environment bernama `android-signing`; batasi ke workflow release, wajibkan approval maintainer, dan batasi deployment ke tag `v*`.
+3. Tambahkan repository ruleset yang hanya mengizinkan maintainer tepercaya membuat/memperbarui tag `v*`.
+4. Simpan secrets berikut hanya dalam environment `android-signing`:
+   - `ANDROID_KEYSTORE_BASE64`: isi keystore yang di-encode Base64
+   - `ANDROID_STORE_PASSWORD`
+   - `ANDROID_KEY_ALIAS`
+   - `ANDROID_KEY_PASSWORD`
+5. Verifikasi protections environment, ruleset, backup terenkripsi, dan recovery sebelum mengizinkan signing. Status protections eksternal tidak dapat diverifikasi dari checkout lokal ini.
+6. Buat tag, misalnya `v1.2.3`, pada commit yang ditinjau. Workflow hanya menerima bentuk `vMAJOR.MINOR.PATCH` kanonis (misalnya `v01.2.3` ditolak).
+7. Unduh APK dan checksum dari GitHub Releases; validasi checksum SHA-256 sebelum instalasi.
 
-Template aman tersedia di `android/key.properties.example`.
-
-Format yang disarankan untuk `android/key.properties`:
-
-```properties
-storeFile=app/upload-keystore.jks
-storePassword=<secret>
-keyAlias=upload
-keyPassword=<secret>
-```
-
-Owner masih perlu membuat upload keystore asli di luar tahap ini dan menyimpannya aman. Untuk Google Play, gunakan Play App Signing dan upload key sesuai panduan resmi Flutter/Android.
+Workflow membangun/menandatangani di job read-only dan memublikasikan di job terpisah yang hanya menerima APK/checksum; publishing ulang mengganti hanya dua aset bernama sama tanpa menimpa release notes atau aset lain. Tidak ada APK release yang tersedia sebelum tag berhasil diproses.
 
 ## Permissions
 

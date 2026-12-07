@@ -1,10 +1,11 @@
 import 'dart:convert';
-import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:file_picker/file_picker.dart';
 import '../services/database_helper.dart';
+import '../utils/platform_file_helper.dart';
+import '../utils/platform_info.dart';
 
 class BackupService {
   static const String _backupFileName = 'focusbro_backup.json';
@@ -21,10 +22,6 @@ class BackupService {
     try {
       debugPrint('BackupService: Starting backup creation...');
 
-      // Get app documents directory
-      final directory = await getApplicationDocumentsDirectory();
-      final backupFile = File('${directory.path}/$_backupFileName');
-
       // Collect all data
       final backupData = await _collectAllData();
 
@@ -32,24 +29,41 @@ class BackupService {
       final backup = {
         'version': _backupVersion,
         'created_at': DateTime.now().toIso8601String(),
-        'app_version': '1.0.0', // You can get this from package_info
+        'app_version': '1.0.0',
         'data': backupData,
       };
 
-      // Write to file
       final jsonString = const JsonEncoder.withIndent('  ').convert(backup);
-      await backupFile.writeAsString(jsonString);
+      final bytes = Uint8List.fromList(utf8.encode(jsonString));
+
+      String backupPath;
+      if (PlatformInfo.isWeb) {
+        backupPath =
+            PlatformFileHelper.registerMemoryFile(_backupFileName, bytes);
+        await PlatformFileHelper.saveOrDownloadBytes(
+          bytes,
+          _backupFileName,
+          mimeType: 'application/json',
+        );
+      } else {
+        final directoryPath =
+            await PlatformFileHelper.getDocumentsDirectoryPath();
+        backupPath = directoryPath != null
+            ? '$directoryPath/$_backupFileName'
+            : _backupFileName;
+        await PlatformFileHelper.writeBytesToFile(backupPath, bytes);
+      }
 
       // Update last backup date
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_lastBackupKey, DateTime.now().toIso8601String());
 
-      final fileSize = await backupFile.length();
+      final fileSize = bytes.length;
       debugPrint(
           'BackupService: Backup created successfully. Size: $fileSize bytes');
 
       return BackupResult.success(
-        filePath: backupFile.path,
+        filePath: backupPath,
         fileSize: fileSize,
         itemCount: _calculateItemCount(backupData),
       );
@@ -64,31 +78,34 @@ class BackupService {
     try {
       debugPrint('BackupService: Starting restore process...');
 
-      File? backupFile;
+      String? jsonString;
 
       if (filePath != null) {
-        backupFile = File(filePath);
+        jsonString = await PlatformFileHelper.readFileString(filePath);
       } else {
-        // Let user pick backup file
         final result = await FilePicker.platform.pickFiles(
           type: FileType.custom,
           allowedExtensions: ['json'],
           dialogTitle: 'Select Backup File',
+          withData: true,
         );
 
         if (result == null || result.files.isEmpty) {
           return RestoreResult.error('No backup file selected');
         }
 
-        backupFile = File(result.files.first.path!);
+        final picked = result.files.first;
+        if (picked.bytes != null) {
+          jsonString = utf8.decode(picked.bytes!, allowMalformed: true);
+        } else if (picked.path != null) {
+          jsonString = await PlatformFileHelper.readFileString(picked.path!);
+        }
       }
 
-      if (!await backupFile.exists()) {
+      if (jsonString == null) {
         return RestoreResult.error('Backup file not found');
       }
 
-      // Read and parse backup file
-      final jsonString = await backupFile.readAsString();
       final backupData = jsonDecode(jsonString) as Map<String, dynamic>;
 
       // Validate backup format
@@ -123,16 +140,26 @@ class BackupService {
 
       if (lastBackupDate == null) return null;
 
-      final directory = await getApplicationDocumentsDirectory();
-      final backupFile = File('${directory.path}/$_backupFileName');
+      if (PlatformInfo.isWeb) {
+        return BackupInfo(
+          date: DateTime.parse(lastBackupDate),
+          filePath: _backupFileName,
+          fileSize: 0,
+        );
+      }
 
-      if (!await backupFile.exists()) return null;
+      final directoryPath =
+          await PlatformFileHelper.getDocumentsDirectoryPath();
+      if (directoryPath == null) return null;
+      final backupPath = '$directoryPath/$_backupFileName';
 
-      final fileSize = await backupFile.length();
+      if (!await PlatformFileHelper.fileExists(backupPath)) return null;
+
+      final fileSize = await PlatformFileHelper.fileLength(backupPath);
 
       return BackupInfo(
         date: DateTime.parse(lastBackupDate),
-        filePath: backupFile.path,
+        filePath: backupPath,
         fileSize: fileSize,
       );
     } catch (e) {
@@ -144,27 +171,46 @@ class BackupService {
   /// Export backup file to user-selected location
   Future<bool> exportBackup() async {
     try {
-      final directory = await getApplicationDocumentsDirectory();
-      final backupFile = File('${directory.path}/$_backupFileName');
+      final exportName =
+          'focusbro_backup_${DateTime.now().millisecondsSinceEpoch}.json';
 
-      if (!await backupFile.exists()) {
+      if (PlatformInfo.isWeb) {
+        final backupData = await _collectAllData();
+        final backup = {
+          'version': _backupVersion,
+          'created_at': DateTime.now().toIso8601String(),
+          'app_version': '1.0.0',
+          'data': backupData,
+        };
+        final bytes = Uint8List.fromList(
+          utf8.encode(const JsonEncoder.withIndent('  ').convert(backup)),
+        );
+        return PlatformFileHelper.saveOrDownloadBytes(
+          bytes,
+          exportName,
+          mimeType: 'application/json',
+        );
+      }
+
+      final directoryPath =
+          await PlatformFileHelper.getDocumentsDirectoryPath();
+      if (directoryPath == null) return false;
+      final backupPath = '$directoryPath/$_backupFileName';
+
+      if (!await PlatformFileHelper.fileExists(backupPath)) {
         return false;
       }
 
       final result = await FilePicker.platform.saveFile(
         dialogTitle: 'Export Backup',
-        fileName:
-            'focusbro_backup_${DateTime.now().millisecondsSinceEpoch}.json',
+        fileName: exportName,
         type: FileType.custom,
         allowedExtensions: ['json'],
       );
 
       if (result == null) return false;
 
-      final exportFile = File(result);
-      await backupFile.copy(exportFile.path);
-
-      return true;
+      return await PlatformFileHelper.copyFile(backupPath, result);
     } catch (e) {
       debugPrint('BackupService: Error exporting backup: $e');
       return false;

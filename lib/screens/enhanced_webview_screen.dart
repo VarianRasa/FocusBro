@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import '../utils/platform_info.dart';
 
 /// Enhanced WebView Screen for displaying legal documents and web content
 class EnhancedWebViewScreen extends StatefulWidget {
@@ -24,20 +26,27 @@ class EnhancedWebViewScreen extends StatefulWidget {
 }
 
 class _EnhancedWebViewScreenState extends State<EnhancedWebViewScreen> {
-  late final WebViewController _controller;
+  WebViewController? _controller;
   bool _isLoading = true;
   bool _hasError = false;
   String? _errorMessage;
   double _loadingProgress = 0.0;
 
+  bool get _usesNativeWebView =>
+      PlatformInfo.isAndroid || PlatformInfo.isIOS || PlatformInfo.isMacOS;
+
   @override
   void initState() {
     super.initState();
-    _initializeWebView();
+    if (_usesNativeWebView) {
+      _initializeWebView();
+    } else {
+      _isLoading = false;
+    }
   }
 
   void _initializeWebView() {
-    _controller = WebViewController()
+    final controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setNavigationDelegate(
         NavigationDelegate(
@@ -66,14 +75,13 @@ class _EnhancedWebViewScreenState extends State<EnhancedWebViewScreen> {
           },
         ),
       );
+    _controller = controller;
 
     // Load the URL or fallback content
     if (widget.url.startsWith('http')) {
-      _controller.loadRequest(Uri.parse(widget.url));
+      controller.loadRequest(Uri.parse(widget.url));
     } else {
-      // Load local HTML content
-      _controller
-          .loadHtmlString(widget.fallbackContent ?? _getDefaultContent());
+      controller.loadHtmlString(widget.fallbackContent ?? _getDefaultContent());
     }
   }
 
@@ -130,7 +138,7 @@ class _EnhancedWebViewScreenState extends State<EnhancedWebViewScreen> {
   }
 
   void _refresh() {
-    _controller.reload();
+    _controller?.reload();
   }
 
   void _goBack() {
@@ -139,8 +147,8 @@ class _EnhancedWebViewScreenState extends State<EnhancedWebViewScreen> {
 
   Future<void> _sharePage() async {
     try {
-      final pageUrl = await _controller.currentUrl() ?? widget.url;
-      await Share.share('$pageUrl', subject: widget.title);
+      final pageUrl = await _controller?.currentUrl() ?? widget.url;
+      await Share.share(pageUrl, subject: widget.title);
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -148,6 +156,65 @@ class _EnhancedWebViewScreenState extends State<EnhancedWebViewScreen> {
         );
       }
     }
+  }
+
+  String _extractPlainText(String html) {
+    return html
+        .replaceAll(
+            RegExp(r'<style[^>]*>[\s\S]*?</style>', caseSensitive: false), '')
+        .replaceAll(
+            RegExp(r'<script[^>]*>[\s\S]*?</script>', caseSensitive: false), '')
+        .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
+        .replaceAll(
+            RegExp(r'</(p|div|h1|h2|h3|li|tr)>', caseSensitive: false), '\n\n')
+        .replaceAll(RegExp(r'<[^>]+>'), '')
+        .replaceAll('&amp;', '&')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&nbsp;', ' ')
+        .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+        .trim();
+  }
+
+  Widget _buildDesktopOrWebFallback(ThemeData theme) {
+    final htmlContent = widget.fallbackContent ?? _getDefaultContent();
+    final plainText = _extractPlainText(htmlContent);
+    final hasHttpUrl = widget.url.startsWith('http');
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 760),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (hasHttpUrl)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: FilledButton.icon(
+                    onPressed: () async {
+                      final uri = Uri.tryParse(widget.url);
+                      if (uri != null) {
+                        await launchUrl(
+                          uri,
+                          mode: LaunchMode.externalApplication,
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.open_in_new),
+                    label: const Text('Open in Browser'),
+                  ),
+                ),
+              SelectableText(
+                plainText.isEmpty ? widget.title : plainText,
+                style: theme.textTheme.bodyLarge?.copyWith(height: 1.6),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -198,7 +265,9 @@ class _EnhancedWebViewScreenState extends State<EnhancedWebViewScreen> {
           Expanded(
             child: _hasError
                 ? _buildErrorView(theme)
-                : WebViewWidget(controller: _controller),
+                : _usesNativeWebView && _controller != null
+                    ? WebViewWidget(controller: _controller!)
+                    : _buildDesktopOrWebFallback(theme),
           ),
         ],
       ),
@@ -261,7 +330,7 @@ class _EnhancedWebViewScreenState extends State<EnhancedWebViewScreen> {
                     _hasError = false;
                     _isLoading = true;
                   });
-                  _controller.loadHtmlString(widget.fallbackContent!);
+                  _controller?.loadHtmlString(widget.fallbackContent!);
                 },
                 child: const Text('View Offline Content'),
               ),

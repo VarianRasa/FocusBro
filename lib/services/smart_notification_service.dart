@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:timezone/timezone.dart' as tz;
 import '../utils/error_handler.dart';
+import '../utils/platform_info.dart';
 import '../services/task_service.dart';
 import '../services/analytics_service.dart';
 import '../models/task_model.dart';
+import 'notification_resources.dart';
+import 'notification_timezone_service.dart';
 
 /// Smart notification service with AI-powered scheduling
 class SmartNotificationService {
@@ -37,18 +39,29 @@ class SmartNotificationService {
     _prefs = await SharedPreferences.getInstance();
     await _loadSettings();
 
+    if (!PlatformInfo.supportsLocalNotifications) {
+      _isInitialized = true;
+      return;
+    }
+
     // Initialize notification settings
     const androidSettings =
-        AndroidInitializationSettings('@mipmap/ic_launcher');
+        AndroidInitializationSettings('@drawable/$androidNotificationIcon');
     const iosSettings = DarwinInitializationSettings(
       requestAlertPermission: true,
       requestBadgePermission: true,
       requestSoundPermission: true,
     );
+    const windowsSettings = WindowsInitializationSettings(
+      appName: 'FocusBro',
+      appUserModelId: 'com.focusbro.desktop',
+      guid: 'd49b0314-ee7a-4626-bf79-97cdb8a991bb',
+    );
 
     const initSettings = InitializationSettings(
       android: androidSettings,
       iOS: iosSettings,
+      windows: windowsSettings,
     );
 
     await _notifications.initialize(initSettings);
@@ -84,7 +97,9 @@ class SmartNotificationService {
 
   /// Schedule smart reminders based on user patterns
   Future<void> _scheduleSmartReminders() async {
-    if (!_smartRemindersEnabled) return;
+    if (!_smartRemindersEnabled || !PlatformInfo.supportsLocalNotifications) {
+      return;
+    }
 
     try {
       // Cancel existing notifications
@@ -225,8 +240,9 @@ class SmartNotificationService {
       Map<String, dynamic> analytics) async {
     if (!_productivityInsights) return;
 
-    final score = analytics['score'] ?? 0;
-    final insights = analytics['insights'] ?? [];
+    final score = (analytics['score'] as num?)?.toInt() ?? 0;
+    final insights =
+        List<String>.from(analytics['insights'] as List? ?? const []);
 
     // Schedule weekly productivity summary (Sundays at 6 PM)
     final now = DateTime.now();
@@ -284,9 +300,15 @@ class SmartNotificationService {
     required DateTime scheduledDate,
     String? payload,
   }) async {
+    if (!PlatformInfo.isAndroid &&
+        !PlatformInfo.isIOS &&
+        !PlatformInfo.isMacOS) {
+      return;
+    }
+
     try {
-      // Convert DateTime to TZDateTime for proper timezone handling
-      final tzScheduledDate = tz.TZDateTime.from(scheduledDate, tz.local);
+      final tzScheduledDate =
+          NotificationTimezoneService.fromLocal(scheduledDate);
 
       await _notifications.zonedSchedule(
         id,
@@ -300,13 +322,14 @@ class SmartNotificationService {
             channelDescription: 'AI-powered productivity notifications',
             importance: Importance.high,
             priority: Priority.high,
-            icon: '@mipmap/ic_launcher',
+            icon: '@drawable/$androidNotificationIcon',
           ),
           iOS: DarwinNotificationDetails(
             presentAlert: true,
             presentBadge: true,
             presentSound: true,
           ),
+          windows: WindowsNotificationDetails(),
         ),
         androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
         payload: payload,

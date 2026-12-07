@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:pdf/pdf.dart' show PdfPageFormat;
 import 'package:pdf/widgets.dart' as pw;
-import 'dart:io';
 import 'dart:ui' as ui;
 import 'dart:convert';
+import 'dart:typed_data';
+import '../utils/platform_file_helper.dart';
+import '../utils/platform_info.dart';
 import '../services/analytics_service.dart';
 import '../services/export_service.dart';
 import '../models/goal.dart';
@@ -3625,7 +3627,10 @@ class _EnhancedAnalyticsScreenState extends State<EnhancedAnalyticsScreen>
         child: Container(
           width: MediaQuery.of(context).size.width * 0.95,
           height: MediaQuery.of(context).size.height * 0.85,
-          child: _DetailedInsightsDialog(),
+          child: _DetailedInsightsDialog(
+            analyticsData: _analyticsData,
+            selectedTimeRange: _selectedTimeRange,
+          ),
         ),
       ),
     );
@@ -6043,6 +6048,14 @@ class _UpdateProgressDialogState extends State<_UpdateProgressDialog> {
 
 /// Detailed Personal Insights Dialog
 class _DetailedInsightsDialog extends StatefulWidget {
+  const _DetailedInsightsDialog({
+    required this.analyticsData,
+    required this.selectedTimeRange,
+  });
+
+  final Map<String, dynamic> analyticsData;
+  final String selectedTimeRange;
+
   @override
   _DetailedInsightsDialogState createState() => _DetailedInsightsDialogState();
 }
@@ -7304,7 +7317,7 @@ class _DetailedInsightsDialogState extends State<_DetailedInsightsDialog>
     Navigator.pop(context);
     try {
       final focus = Map<String, dynamic>.from(
-        _analyticsData['focus'] as Map? ?? const <String, dynamic>{},
+        widget.analyticsData['focus'] as Map? ?? const <String, dynamic>{},
       );
       final total = focus['totalSessions'] ?? 0;
       final completed = focus['completedSessions'] ?? 0;
@@ -7346,11 +7359,10 @@ class _DetailedInsightsDialogState extends State<_DetailedInsightsDialog>
       image.dispose();
       if (bytes == null) throw StateError('Could not encode analytics image');
 
-      final directory = await getTemporaryDirectory();
-      final file = File('${directory.path}/focusbro_analytics.png');
-      await file.writeAsBytes(bytes.buffer.asUint8List(), flush: true);
-      await Share.shareXFiles(
-        [XFile(file.path, mimeType: 'image/png')],
+      await PlatformFileHelper.shareBytesOrFile(
+        bytes: bytes.buffer.asUint8List(),
+        fileName: 'focusbro_analytics.png',
+        mimeType: 'image/png',
         text: 'FocusBro Analytics',
       );
     } catch (error) {
@@ -7428,11 +7440,11 @@ class _DetailedInsightsDialogState extends State<_DetailedInsightsDialog>
       final report = JsonEncoder.withIndent(
         '  ',
         (value) => value.toString(),
-      ).convert(_analyticsData);
+      ).convert(widget.analyticsData);
       final document = pw.Document();
       document.addPage(
         pw.MultiPage(
-          pageFormat: pw.PdfPageFormat.a4,
+          pageFormat: PdfPageFormat.a4,
           build: (context) => [
             pw.Header(
               level: 0,
@@ -7445,13 +7457,12 @@ class _DetailedInsightsDialogState extends State<_DetailedInsightsDialog>
         ),
       );
 
-      final directory = await getTemporaryDirectory();
-      final file = File(
-        '${directory.path}/focusbro_analytics_${DateTime.now().millisecondsSinceEpoch}.pdf',
-      );
-      await file.writeAsBytes(await document.save(), flush: true);
-      await Share.shareXFiles(
-        [XFile(file.path, mimeType: 'application/pdf')],
+      final pdfBytes = await document.save();
+      await PlatformFileHelper.shareBytesOrFile(
+        bytes: pdfBytes,
+        fileName:
+            'focusbro_analytics_${DateTime.now().millisecondsSinceEpoch}.pdf',
+        mimeType: 'application/pdf',
         text: 'FocusBro Analytics Report',
       );
     } catch (error) {
@@ -7466,13 +7477,13 @@ class _DetailedInsightsDialogState extends State<_DetailedInsightsDialog>
   // Helper Methods
   String _generateInsightsText() {
     final focus = Map<String, dynamic>.from(
-      _analyticsData['focus'] as Map? ?? const <String, dynamic>{},
+      widget.analyticsData['focus'] as Map? ?? const <String, dynamic>{},
     );
     final insights = Map<String, dynamic>.from(
-      _analyticsData['insights'] as Map? ?? const <String, dynamic>{},
+      widget.analyticsData['insights'] as Map? ?? const <String, dynamic>{},
     );
     final streak = Map<String, dynamic>.from(
-      _analyticsData['streak'] as Map? ?? const <String, dynamic>{},
+      widget.analyticsData['streak'] as Map? ?? const <String, dynamic>{},
     );
     final focusHours =
         ((focus['totalFocusTime'] as num?)?.toDouble() ?? 0) / 3600;
@@ -7484,7 +7495,7 @@ class _DetailedInsightsDialogState extends State<_DetailedInsightsDialog>
     return '''
 FocusBro Productivity Insights
 Generated: ${DateTime.now().toLocal()}
-Period: $_selectedTimeRange
+Period: ${widget.selectedTimeRange}
 
 FOCUS
 Sessions: ${focus['totalSessions'] ?? 0}
@@ -7505,20 +7516,20 @@ ${recommendations.isEmpty ? 'No recommendations available yet.' : recommendation
 
   String _generateKeyHighlights() {
     final focus = Map<String, dynamic>.from(
-      _analyticsData['focus'] as Map? ?? const <String, dynamic>{},
+      widget.analyticsData['focus'] as Map? ?? const <String, dynamic>{},
     );
     final insights = Map<String, dynamic>.from(
-      _analyticsData['insights'] as Map? ?? const <String, dynamic>{},
+      widget.analyticsData['insights'] as Map? ?? const <String, dynamic>{},
     );
     final streak = Map<String, dynamic>.from(
-      _analyticsData['streak'] as Map? ?? const <String, dynamic>{},
+      widget.analyticsData['streak'] as Map? ?? const <String, dynamic>{},
     );
     final focusHours =
         ((focus['totalFocusTime'] as num?)?.toDouble() ?? 0) / 3600;
 
     return '''
 FocusBro Productivity Highlights
-Period: $_selectedTimeRange
+Period: ${widget.selectedTimeRange}
 Focus sessions: ${focus['totalSessions'] ?? 0}
 Completed sessions: ${focus['completedSessions'] ?? 0}
 Focus time: ${focusHours.toStringAsFixed(1)} hours
@@ -7803,14 +7814,9 @@ For more insights, visit your Enhanced Analytics Dashboard
   Future<void> _saveAndShareFile(
       String content, String fileName, String format) async {
     try {
-      // Create temporary file for sharing
-      final tempDir = await getTemporaryDirectory();
-      final tempFile = File('${tempDir.path}/$fileName');
-      await tempFile.writeAsString(content);
-
-      // Share the file
-      await Share.shareXFiles(
-        [XFile(tempFile.path)],
+      await PlatformFileHelper.shareBytesOrFile(
+        bytes: Uint8List.fromList(utf8.encode(content)),
+        fileName: fileName,
         text: 'Personal Insights Report - $format Format',
         subject: 'FocusBro Personal Insights Export',
       );
@@ -7843,17 +7849,33 @@ For more insights, visit your Enhanced Analytics Dashboard
   Future<void> _saveToDevice(
       String content, String fileName, String format) async {
     try {
-      // Get documents directory
-      final directory = await getApplicationDocumentsDirectory();
-      final file = File('${directory.path}/$fileName');
+      final bytes = Uint8List.fromList(utf8.encode(content));
+      if (PlatformInfo.isWeb) {
+        await PlatformFileHelper.saveOrDownloadBytes(bytes, fileName);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('💾 $format report downloaded: $fileName'),
+              backgroundColor: Colors.green,
+              duration: const Duration(seconds: 4),
+            ),
+          );
+        }
+        return;
+      }
 
-      // Write data to file
-      await file.writeAsString(content);
+      final directoryPath =
+          await PlatformFileHelper.getDocumentsDirectoryPath();
+      if (directoryPath == null) {
+        throw StateError('Documents directory unavailable');
+      }
+      final filePath = '$directoryPath/$fileName';
+      await PlatformFileHelper.writeStringToFile(filePath, content);
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('💾 $format report saved to: ${file.path}'),
+            content: Text('💾 $format report saved to: $filePath'),
             backgroundColor: Colors.green,
             duration: const Duration(seconds: 5),
           ),

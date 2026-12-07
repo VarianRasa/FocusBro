@@ -1,10 +1,10 @@
 import 'dart:async';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/error_handler.dart';
+import '../utils/platform_info.dart';
 
 /// Service for blocking notifications during focus sessions
 class NotificationBlockingService extends ChangeNotifier {
@@ -88,7 +88,7 @@ class NotificationBlockingService extends ChangeNotifier {
   /// Check and request necessary permissions
   Future<bool> _checkPermissions() async {
     try {
-      if (Platform.isAndroid) {
+      if (PlatformInfo.isAndroid) {
         // Check notification policy access permission
         final notificationPolicyStatus =
             await Permission.accessNotificationPolicy.status;
@@ -120,10 +120,12 @@ class NotificationBlockingService extends ChangeNotifier {
     try {
       bool success = false;
 
-      if (Platform.isAndroid) {
+      if (PlatformInfo.isAndroid) {
         success = await _enableAndroidBlocking();
-      } else if (Platform.isIOS) {
+      } else if (PlatformInfo.isIOS) {
         success = await _enableIOSBlocking();
+      } else {
+        success = true;
       }
 
       if (success) {
@@ -146,10 +148,12 @@ class NotificationBlockingService extends ChangeNotifier {
     try {
       bool success = false;
 
-      if (Platform.isAndroid) {
+      if (PlatformInfo.isAndroid) {
         success = await _disableAndroidBlocking();
-      } else if (Platform.isIOS) {
+      } else if (PlatformInfo.isIOS) {
         success = await _disableIOSBlocking();
+      } else {
+        success = true;
       }
 
       if (success) {
@@ -285,11 +289,11 @@ class NotificationBlockingService extends ChangeNotifier {
   /// Check if notification access permission is granted
   Future<bool> hasNotificationAccess() async {
     try {
-      if (Platform.isAndroid) {
+      if (PlatformInfo.isAndroid) {
         final status = await Permission.accessNotificationPolicy.status;
         return status.isGranted;
       }
-      return true; // iOS handles this differently
+      return true;
     } catch (e) {
       return false;
     }
@@ -298,9 +302,9 @@ class NotificationBlockingService extends ChangeNotifier {
   /// Open notification access settings
   Future<void> openNotificationSettings() async {
     try {
-      if (Platform.isAndroid) {
+      if (PlatformInfo.isAndroid) {
         await _channel.invokeMethod('openNotificationSettings');
-      } else {
+      } else if (!PlatformInfo.isWeb) {
         await openAppSettings();
       }
     } catch (e) {

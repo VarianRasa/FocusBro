@@ -1,9 +1,7 @@
 import 'dart:async';
-import 'dart:io';
 import 'package:sqflite/sqflite.dart';
-import 'package:path/path.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:flutter/foundation.dart';
+import '../utils/database_factory_helper.dart';
 
 class DatabaseHelper {
   static final DatabaseHelper _instance = DatabaseHelper._internal();
@@ -32,8 +30,7 @@ class DatabaseHelper {
 
   Future<Database> _initDatabase() async {
     try {
-      Directory documentsDirectory = await getApplicationDocumentsDirectory();
-      String path = join(documentsDirectory.path, _databaseName);
+      final path = await prepareDatabasePath(_databaseName);
 
       if (kDebugMode) {
         print('Database path: $path');
@@ -148,6 +145,77 @@ class DatabaseHelper {
   Future<void> _onOpen(Database db) async {
     // Enable foreign key constraints
     await db.execute('PRAGMA foreign_keys = ON');
+    await _ensureGoalsSchema(db);
+  }
+
+  Future<void> _ensureGoalsSchema(Database db) async {
+    final goalsInfo = await db.rawQuery('PRAGMA table_info(goals)');
+    if (goalsInfo.isEmpty) {
+      await _createGoalsTable(db);
+      return;
+    }
+
+    final columns =
+        goalsInfo.map((col) => col['name']).whereType<String>().toSet();
+    final requiredColumns = {
+      'id',
+      'title',
+      'description',
+      'type',
+      'frequency',
+      'status',
+      'targetValue',
+      'currentValue',
+      'customUnit',
+      'createdAt',
+      'updatedAt',
+      'startDate',
+      'endDate',
+      'completedAt',
+      'isArchived',
+      'metadata',
+    };
+
+    if (requiredColumns.every(columns.contains)) return;
+
+    final existingRows = await db.query('goals');
+    await db.execute('DROP TABLE IF EXISTS goals');
+    await _createGoalsTable(db);
+    for (final row in existingRows) {
+      final nowIso = DateTime.now().toIso8601String();
+      await db.insert(
+        'goals',
+        {
+          'id': row['id']?.toString() ??
+              DateTime.now().microsecondsSinceEpoch.toString(),
+          'title': row['title']?.toString() ?? 'Goal',
+          'description': row['description'],
+          'type': row['type'] ?? 'custom',
+          'frequency': row['frequency'] ?? 'daily',
+          'status': row['status'] ??
+              ((row['is_completed'] == 1 || row['is_completed'] == true)
+                  ? 'completed'
+                  : 'active'),
+          'targetValue':
+              (row['targetValue'] ?? row['target_value'] ?? 1.0) as num,
+          'currentValue':
+              (row['currentValue'] ?? row['current_value'] ?? 0.0) as num,
+          'customUnit': row['customUnit'] ?? row['unit'],
+          'createdAt': row['createdAt']?.toString() ??
+              row['created_at']?.toString() ??
+              nowIso,
+          'updatedAt': row['updatedAt']?.toString() ??
+              row['updated_at']?.toString() ??
+              nowIso,
+          'startDate': row['startDate'],
+          'endDate': row['endDate'] ?? row['deadline'],
+          'completedAt': row['completedAt'],
+          'isArchived': row['isArchived'] ?? 0,
+          'metadata': row['metadata'],
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
   }
 
   Future<void> _createTables(Database db) async {
@@ -418,16 +486,27 @@ class DatabaseHelper {
         id TEXT PRIMARY KEY,
         title TEXT NOT NULL,
         description TEXT,
-        target_value REAL NOT NULL,
-        current_value REAL NOT NULL DEFAULT 0,
-        unit TEXT,
-        deadline TEXT,
-        is_completed BOOLEAN NOT NULL DEFAULT 0,
-        category TEXT,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
+        type TEXT NOT NULL,
+        frequency TEXT NOT NULL,
+        status TEXT NOT NULL,
+        targetValue REAL NOT NULL,
+        currentValue REAL DEFAULT 0.0,
+        customUnit TEXT,
+        createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL,
+        startDate TEXT,
+        endDate TEXT,
+        completedAt TEXT,
+        isArchived INTEGER DEFAULT 0,
+        metadata TEXT
       )
     ''');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_goals_status ON goals(status)');
+    await db
+        .execute('CREATE INDEX IF NOT EXISTS idx_goals_type ON goals(type)');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_goals_created_at ON goals(createdAt)');
   }
 
   Future<void> _createSyncOutboxTable(Database db) async {
@@ -523,22 +602,25 @@ class DatabaseHelper {
       limit: 1,
     );
     if (existingGoals.isEmpty) {
+      final nowIso = DateTime.now().toIso8601String();
       await db.insert(
         'goals',
         {
           'id': 'example_goal_1',
-          'title': 'Complete Flutter Project',
+          'title': 'Daily Deep Focus',
           'description':
-              'Finish the FocusBro application with all core features.',
-          'target_value': 100,
-          'current_value': 0,
-          'unit': '%',
-          'deadline':
+              'Complete focused work sessions consistently each day.',
+          'type': 'dailyFocusTime',
+          'frequency': 'daily',
+          'status': 'active',
+          'targetValue': 2.0,
+          'currentValue': 0.0,
+          'customUnit': 'hours',
+          'createdAt': nowIso,
+          'updatedAt': nowIso,
+          'endDate':
               DateTime.now().add(const Duration(days: 30)).toIso8601String(),
-          'is_completed': 0,
-          'category': 'Development',
-          'created_at': DateTime.now().toIso8601String(),
-          'updated_at': DateTime.now().toIso8601String(),
+          'isArchived': 0,
         },
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
@@ -594,12 +676,10 @@ class DatabaseHelper {
   /// Delete the database file (for testing purposes)
   Future<void> deleteDatabase() async {
     try {
-      Directory documentsDirectory = await getApplicationDocumentsDirectory();
-      String path = join(documentsDirectory.path, _databaseName);
       if (kDebugMode) {
-        print('Deleting database at: $path');
+        print('Deleting database: $_databaseName');
       }
-      await databaseFactory.deleteDatabase(path);
+      await deletePlatformDatabase(_databaseName);
       _database = null;
     } catch (e) {
       if (kDebugMode) {

@@ -3,6 +3,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../utils/platform_info.dart';
 
 class FirebaseObservabilityService {
   static final FirebaseObservabilityService _instance =
@@ -116,7 +117,11 @@ class FirebaseObservabilityService {
     String name, [
     Map<String, Object?> parameters = const {},
   ]) async {
-    if (!_analyticsEnabled || !_isFirebaseInitialized) return;
+    if (!_analyticsEnabled ||
+        !_isFirebaseInitialized ||
+        !PlatformInfo.supportsFirebaseAnalytics) {
+      return;
+    }
 
     try {
       await FirebaseAnalytics.instance.logEvent(
@@ -134,7 +139,11 @@ class FirebaseObservabilityService {
     StackTrace? stackTrace,
     Map<String, Object?> metadata = const {},
   ]) async {
-    if (!_crashReportingEnabled || !_isFirebaseInitialized) return;
+    if (!_crashReportingEnabled ||
+        !_isFirebaseInitialized ||
+        !PlatformInfo.supportsFirebaseCrashlytics) {
+      return;
+    }
 
     try {
       final sanitized = _sanitizeParameters(metadata);
@@ -171,7 +180,9 @@ class FirebaseObservabilityService {
   }
 
   Future<void> _applyAnalyticsCollection() async {
-    if (!_isFirebaseInitialized) return;
+    if (!_isFirebaseInitialized || !PlatformInfo.supportsFirebaseAnalytics) {
+      return;
+    }
     try {
       await FirebaseAnalytics.instance
           .setAnalyticsCollectionEnabled(_analyticsEnabled);
@@ -183,7 +194,9 @@ class FirebaseObservabilityService {
   }
 
   Future<void> _applyCrashlyticsCollection() async {
-    if (!_isFirebaseInitialized) return;
+    if (!_isFirebaseInitialized || !PlatformInfo.supportsFirebaseCrashlytics) {
+      return;
+    }
     try {
       await FirebaseCrashlytics.instance
           .setCrashlyticsCollectionEnabled(_crashReportingEnabled);

@@ -1,10 +1,10 @@
 import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import '../utils/platform_info.dart';
 
 class CrashReportingService extends ChangeNotifier {
   static CrashReportingService? _instance;
@@ -206,7 +206,7 @@ class CrashReportingService extends ChangeNotifier {
     try {
       final info = <String, dynamic>{};
 
-      if (Platform.isAndroid) {
+      if (PlatformInfo.isAndroid) {
         final androidInfo = await _deviceInfo.androidInfo;
         info.addAll({
           'platform': 'Android',
@@ -218,7 +218,7 @@ class CrashReportingService extends ChangeNotifier {
           'device': androidInfo.device,
           'hardware': androidInfo.hardware,
         });
-      } else if (Platform.isIOS) {
+      } else if (PlatformInfo.isIOS) {
         final iosInfo = await _deviceInfo.iosInfo;
         info.addAll({
           'platform': 'iOS',
@@ -228,6 +228,21 @@ class CrashReportingService extends ChangeNotifier {
           'system_name': iosInfo.systemName,
           'machine': iosInfo.utsname.machine,
         });
+      } else if (PlatformInfo.isWindows) {
+        final windowsInfo = await _deviceInfo.windowsInfo;
+        info.addAll({
+          'platform': 'Windows',
+          'product_name': windowsInfo.productName,
+          'build_number': windowsInfo.buildNumber,
+        });
+      } else if (PlatformInfo.isWeb) {
+        final webInfo = await _deviceInfo.webBrowserInfo;
+        info.addAll({
+          'platform': 'Web',
+          'browser': webInfo.browserName.name,
+        });
+      } else {
+        info['platform'] = PlatformInfo.operatingSystem;
       }
 
       return info;

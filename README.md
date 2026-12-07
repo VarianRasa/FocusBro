@@ -12,27 +12,11 @@ FocusBro is a Flutter productivity and focus application for mobile, desktop, an
 
 ## 📁 Project Structure
 
-```
-focusbro-website/
-├── index.html                 # Homepage
-├── docs/                      # Documentation pages
-│   ├── getting-started.html   # Installation and setup guide
-│   ├── features.html          # Comprehensive features guide
-│   ├── user-guide.html        # Step-by-step tutorials
-│   └── faq.html              # Frequently asked questions
-├── assets/
-│   ├── css/
-│   │   ├── style.css         # Main styles
-│   │   ├── responsive.css    # Responsive design
-│   │   └── docs.css          # Documentation-specific styles
-│   ├── js/
-│   │   └── main.js           # JavaScript functionality
-│   ├── images/               # Images and icons
-│   └── downloads/            # APK files
-├── privacy.html              # Privacy Policy
-├── terms.html                # Terms of Service
-└── README.md                 # This file
-```
+- `lib/`, `test/`, `integration_test/`: root Flutter app and its tests
+- `android/`, `ios/`, `web/`, `linux/`, `macos/`, `windows/`: platform targets
+- `web_app/`: separate Flutter web package
+- `index.html`, `docs/`, `assets/`: documentation website
+- `tool/`: development and verification scripts
 
 ## Dart Formatting
 
@@ -133,20 +117,10 @@ Replace images in `assets/images/`:
 
 ## 📱 APK Management
 
-### Adding New APK Version
-1. Build new APK from Flutter project:
-   ```bash
-   flutter build apk --release --no-tree-shake-icons
-   ```
-2. Copy APK to `assets/downloads/` with version naming:
-   ```bash
-   cp build/app/outputs/flutter-apk/app-release.apk assets/downloads/focusbro-v1.1.0.apk
-   ```
-3. Update download links in HTML files
-4. Update version information in documentation
+Android release APKs are built from reviewed `vX.Y.Z` tags and attached to GitHub Releases. See the [Android APK download](#android-apk) section below. Do not commit generated APK binaries.
 
 ### APK Size Optimization
-- Use `--split-per-abi` for smaller APKs:
+- For local testing, use `--split-per-abi`:
   ```bash
   flutter build apk --release --split-per-abi --no-tree-shake-icons
   ```
@@ -211,7 +185,7 @@ To add Google Analytics:
 ## 🛠️ Maintenance
 
 ### Regular Updates
-- Update APK files when new app versions are released
+- Publish APKs through the version-tagged GitHub Release workflow
 - Update documentation when new features are added
 - Check and update external CDN links
 - Test website on different devices and browsers
@@ -222,9 +196,13 @@ To add Google Analytics:
 - Optimize images with proper alt tags
 - Ensure fast loading times
 
+## Android APK
+
+Download the latest signed APK and its SHA-256 checksum from [GitHub Releases](https://github.com/VarianRasa/FocusBro/releases/latest). Releases are built automatically from reviewed version tags such as `v1.2.3`. Verify the checksum before installing.
+
 ## 📄 License
 
-This website is part of the FocusBro project. All rights reserved.
+This project is licensed under the [MIT License](LICENSE). Third-party packages and bundled assets retain their respective licenses; see their upstream license and attribution notices.
 
 ## 🤝 Contributing
 
@@ -244,4 +222,4 @@ For website issues or suggestions:
 
 ---
 
-**FocusBro Website** - Boost your productivity with the ultimate focus and task management app.
+**FocusBro** — Flutter focus and productivity app, documentation website, and standalone web package.

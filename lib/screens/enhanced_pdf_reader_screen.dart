@@ -4,15 +4,13 @@ import 'package:file_picker/file_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
-import 'dart:io';
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/analytics_service.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
 import 'package:flutter/services.dart';
+import '../utils/platform_file_helper.dart';
 
 // Custom Annotation Tools Enums
 enum DrawingTool { pen, highlighter, eraser }
@@ -251,7 +249,7 @@ class PdfTab {
   final String id;
   final String fileName;
   final String filePath;
-  final File file;
+  final Uint8List? bytes;
   final DateTime openedAt;
   bool isActive;
   int currentPage;
@@ -261,7 +259,7 @@ class PdfTab {
     required this.id,
     required this.fileName,
     required this.filePath,
-    required this.file,
+    this.bytes,
     required this.openedAt,
     this.isActive = false,
     this.currentPage = 1,
@@ -803,10 +801,7 @@ class _EnhancedPdfReaderScreenState extends State<EnhancedPdfReaderScreen>
   Future<int> _getFileSize(String path) async {
     try {
       if (!kIsWeb && path.isNotEmpty) {
-        final file = File(path);
-        if (await file.exists()) {
-          return await file.length();
-        }
+        return await PlatformFileHelper.fileLength(path);
       }
     } catch (e) {
       // Ignore errors
@@ -821,27 +816,27 @@ class _EnhancedPdfReaderScreenState extends State<EnhancedPdfReaderScreen>
       FilePickerResult? result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['pdf'],
+        withData: kIsWeb,
       );
 
-      if (result != null && mounted) {
+      if (result != null && result.files.isNotEmpty && mounted) {
+        final picked = result.files.single;
+        Uint8List? bytes = picked.bytes;
+        final path = picked.path;
+        if (bytes == null && path != null) {
+          bytes = await PlatformFileHelper.readFileBytes(path);
+        }
+        if (bytes == null) {
+          throw Exception('Unable to read selected PDF');
+        }
+
+        if (!mounted) return;
         setState(() {
-          if (kIsWeb) {
-            _pdfFile = result.files.single.bytes;
-            _currentFileName = result.files.single.name;
-            _addToRecentFiles(
-              result.files.single.name,
-              result.files.single.name,
-            );
-          } else {
-            _pdfFile = File(result.files.single.path!);
-            _currentFileName = result.files.single.name;
-            _addToRecentFiles(
-              result.files.single.path!,
-              result.files.single.name,
-            );
-          }
+          _pdfFile = bytes;
+          _currentFileName = picked.name;
           _resetPdfState();
         });
+        await _addToRecentFiles(path ?? picked.name, picked.name);
         _startReadingSession();
       }
     } catch (e) {
@@ -1394,111 +1389,54 @@ class _EnhancedPdfReaderScreenState extends State<EnhancedPdfReaderScreen>
           // PDF Viewer
           Transform.rotate(
             angle: _rotation * (3.14159 / 180),
-            child: kIsWeb
-                ? SfPdfViewer.memory(
-                    _pdfFile,
-                    controller: _pdfViewerController,
-                    canShowScrollHead: true,
-                    canShowScrollStatus: true,
-                    enableDoubleTapZooming: true,
-                    enableTextSelection: !_isDrawingMode && !_isShapeMode,
-                    scrollDirection: PdfScrollDirection.vertical,
-                    pageLayoutMode: PdfPageLayoutMode.continuous,
-                    pageSpacing: 0, // Remove spacing for continuous scroll
-                    enableDocumentLinkAnnotation:
-                        false, // Disable link interference
-                    interactionMode: _isDrawingMode || _isShapeMode
-                        ? PdfInteractionMode.selection
-                        : PdfInteractionMode.pan, // Enable pan/scroll mode
-                    onPageChanged: (PdfPageChangedDetails details) {
-                      if (mounted) {
-                        setState(() {
-                          _currentPage = details.newPageNumber;
-                          if (_totalPages == 0) {
-                            _totalPages = details.newPageNumber;
-                          }
+            child: SfPdfViewer.memory(
+              _pdfFile as Uint8List,
+              controller: _pdfViewerController,
+              canShowScrollHead: true,
+              canShowScrollStatus: true,
+              enableDoubleTapZooming: true,
+              enableTextSelection: !_isDrawingMode && !_isShapeMode,
+              scrollDirection: PdfScrollDirection.vertical,
+              pageLayoutMode: PdfPageLayoutMode.continuous,
+              pageSpacing: 0,
+              enableDocumentLinkAnnotation: false,
+              interactionMode: _isDrawingMode || _isShapeMode
+                  ? PdfInteractionMode.selection
+                  : PdfInteractionMode.pan,
+              onPageChanged: (PdfPageChangedDetails details) {
+                if (mounted) {
+                  setState(() {
+                    _currentPage = details.newPageNumber;
+                    if (_totalPages == 0) {
+                      _totalPages = details.newPageNumber;
+                    }
 
-                          // Update current tab's page
-                          if (_activeTabId != null) {
-                            final activeTab = _openTabs
-                                .where((tab) => tab.id == _activeTabId)
-                                .firstOrNull;
-                            if (activeTab != null) {
-                              activeTab.currentPage = details.newPageNumber;
-                            }
-                          }
-                        });
+                    if (_activeTabId != null) {
+                      final activeTab = _openTabs
+                          .where((tab) => tab.id == _activeTabId)
+                          .firstOrNull;
+                      if (activeTab != null) {
+                        activeTab.currentPage = details.newPageNumber;
                       }
-                    },
-                    onTextSelectionChanged:
-                        (PdfTextSelectionChangedDetails details) {
-                      // Handle text selection for annotations
-                      if (details.selectedText != null &&
-                          details.selectedText!.isNotEmpty &&
-                          _isAnnotationMode) {
-                        _createAnnotationFromSelection(details);
-                      }
-                    },
-                    onDocumentLoaded: (PdfDocumentLoadedDetails details) {
-                      if (mounted) {
-                        setState(() {
-                          _totalPages = details.document.pages.count;
-                        });
-                      }
-                    },
-                  )
-                : SfPdfViewer.file(
-                    _pdfFile,
-                    controller: _pdfViewerController,
-                    canShowScrollHead: true,
-                    canShowScrollStatus: true,
-                    enableDoubleTapZooming: true,
-                    enableTextSelection: !_isDrawingMode && !_isShapeMode,
-                    scrollDirection: PdfScrollDirection.vertical,
-                    pageLayoutMode: PdfPageLayoutMode.continuous,
-                    pageSpacing: 0, // Remove spacing for continuous scroll
-                    enableDocumentLinkAnnotation:
-                        false, // Disable link interference
-                    interactionMode: _isDrawingMode || _isShapeMode
-                        ? PdfInteractionMode.selection
-                        : PdfInteractionMode.pan, // Enable pan/scroll mode
-                    onPageChanged: (PdfPageChangedDetails details) {
-                      if (mounted) {
-                        setState(() {
-                          _currentPage = details.newPageNumber;
-                          if (_totalPages == 0) {
-                            _totalPages = details.newPageNumber;
-                          }
-
-                          // Update current tab's page
-                          if (_activeTabId != null) {
-                            final activeTab = _openTabs
-                                .where((tab) => tab.id == _activeTabId)
-                                .firstOrNull;
-                            if (activeTab != null) {
-                              activeTab.currentPage = details.newPageNumber;
-                            }
-                          }
-                        });
-                      }
-                    },
-                    onTextSelectionChanged:
-                        (PdfTextSelectionChangedDetails details) {
-                      // Handle text selection for annotations
-                      if (details.selectedText != null &&
-                          details.selectedText!.isNotEmpty &&
-                          _isAnnotationMode) {
-                        _createAnnotationFromSelection(details);
-                      }
-                    },
-                    onDocumentLoaded: (PdfDocumentLoadedDetails details) {
-                      if (mounted) {
-                        setState(() {
-                          _totalPages = details.document.pages.count;
-                        });
-                      }
-                    },
-                  ),
+                    }
+                  });
+                }
+              },
+              onTextSelectionChanged: (PdfTextSelectionChangedDetails details) {
+                if (details.selectedText != null &&
+                    details.selectedText!.isNotEmpty &&
+                    _isAnnotationMode) {
+                  _createAnnotationFromSelection(details);
+                }
+              },
+              onDocumentLoaded: (PdfDocumentLoadedDetails details) {
+                if (mounted) {
+                  setState(() {
+                    _totalPages = details.document.pages.count;
+                  });
+                }
+              },
+            ),
           ),
 
           // Drawing Overlay
@@ -3717,10 +3655,10 @@ class _EnhancedPdfReaderScreenState extends State<EnhancedPdfReaderScreen>
         return;
       }
 
-      final fileObj = File(file.path);
-      if (await fileObj.exists()) {
+      final bytes = await PlatformFileHelper.readFileBytes(file.path);
+      if (bytes != null) {
         setState(() {
-          _pdfFile = fileObj;
+          _pdfFile = bytes;
           _currentFileName = file.name;
           _resetPdfState();
         });
@@ -4654,15 +4592,15 @@ class _EnhancedPdfReaderScreenState extends State<EnhancedPdfReaderScreen>
           final parts = json.split('|');
           if (parts.length >= 7) {
             final filePath = parts[2];
-            final file = File(filePath);
+            final bytes = await PlatformFileHelper.readFileBytes(filePath);
 
             // Check if file still exists
-            if (await file.exists()) {
+            if (bytes != null) {
               final tab = PdfTab(
                 id: parts[0],
                 fileName: parts[1],
                 filePath: filePath,
-                file: file,
+                bytes: bytes,
                 openedAt: DateTime.parse(parts[3]),
                 isActive: parts[4] == 'true',
                 currentPage: int.tryParse(parts[5]) ?? 1,
@@ -4687,8 +4625,8 @@ class _EnhancedPdfReaderScreenState extends State<EnhancedPdfReaderScreen>
             // Load active document
             final activeTab =
                 _openTabs.where((tab) => tab.id == _activeTabId).firstOrNull;
-            if (activeTab != null) {
-              _pdfFile = activeTab.file;
+            if (activeTab != null && activeTab.bytes != null) {
+              _pdfFile = activeTab.bytes;
               _currentFileName = activeTab.fileName;
               _currentPage = activeTab.currentPage;
             }
@@ -6638,13 +6576,17 @@ class _EnhancedPdfReaderScreenState extends State<EnhancedPdfReaderScreen>
   }
 
   // Multi-Document Tabs Implementation
-  void _openNewTab(File file) {
+  void _openNewTab({
+    required String filePath,
+    required String fileName,
+    required Uint8List bytes,
+  }) {
     final tabId = DateTime.now().millisecondsSinceEpoch.toString();
     final newTab = PdfTab(
       id: tabId,
-      fileName: file.path.split('/').last,
-      filePath: file.path,
-      file: file,
+      fileName: fileName,
+      filePath: filePath,
+      bytes: bytes,
       openedAt: DateTime.now(),
       isActive: true,
     );
@@ -6660,7 +6602,7 @@ class _EnhancedPdfReaderScreenState extends State<EnhancedPdfReaderScreen>
       _activeTabId = tabId;
 
       // Switch to new document
-      _pdfFile = file;
+      _pdfFile = bytes;
       _currentFileName = newTab.fileName;
       _currentPage = 1;
       _totalPages = 0;
@@ -6685,7 +6627,7 @@ class _EnhancedPdfReaderScreenState extends State<EnhancedPdfReaderScreen>
       _activeTabId = tabId;
 
       // Switch document
-      _pdfFile = tab.file;
+      _pdfFile = tab.bytes;
       _currentFileName = tab.fileName;
       _currentPage = tab.currentPage;
       _totalPages = 0; // Will be updated when document loads
@@ -7019,25 +6961,36 @@ class _EnhancedPdfReaderScreenState extends State<EnhancedPdfReaderScreen>
         type: FileType.custom,
         allowedExtensions: ['pdf'],
         allowMultiple: false,
+        withData: kIsWeb,
       );
 
-      if (result != null && result.files.single.path != null) {
-        final file = File(result.files.single.path!);
-
-        // Check if document is already open
+      if (result != null && result.files.isNotEmpty) {
+        final picked = result.files.single;
+        final filePath = picked.path ?? picked.name;
         final existingTab =
-            _openTabs.where((tab) => tab.filePath == file.path).firstOrNull;
+            _openTabs.where((tab) => tab.filePath == filePath).firstOrNull;
         if (existingTab != null) {
           _switchToTab(existingTab.id);
           _showSnackBar('Switched to already open document');
           return;
         }
 
-        // Open in new tab
-        _openNewTab(file);
+        final bytes = picked.bytes ??
+            (picked.path != null
+                ? await PlatformFileHelper.readFileBytes(picked.path!)
+                : null);
+        if (bytes == null) {
+          _showSnackBar('Unable to read selected PDF');
+          return;
+        }
 
-        // Add to recent files
-        await _addToRecentFiles(file.path, file.path.split('/').last);
+        _openNewTab(
+          filePath: filePath,
+          fileName: picked.name,
+          bytes: bytes,
+        );
+
+        await _addToRecentFiles(filePath, picked.name);
       }
     } catch (e) {
       _showSnackBar('Error opening document: ${e.toString()}');
@@ -7394,11 +7347,16 @@ class _EnhancedPdfReaderScreenState extends State<EnhancedPdfReaderScreen>
       final result = await FilePicker.platform.pickFiles(
         type: FileType.image,
         allowMultiple: false,
+        withData: kIsWeb,
       );
 
-      if (result != null && result.files.single.path != null) {
-        final imageFile = File(result.files.single.path!);
-        final imageBytes = await imageFile.readAsBytes();
+      if (result != null && result.files.isNotEmpty) {
+        final picked = result.files.single;
+        final imageBytes = picked.bytes ??
+            (picked.path != null
+                ? await PlatformFileHelper.readFileBytes(picked.path!)
+                : null);
+        if (imageBytes == null) return;
 
         // Add to edit history
         _addToEditHistory('add_image', {
@@ -7522,24 +7480,33 @@ class _EnhancedPdfReaderScreenState extends State<EnhancedPdfReaderScreen>
       }
 
       // Save the modified PDF
-      final output = await getTemporaryDirectory();
+      final pdfBytes = await pdf.save();
       final timestamp = DateTime.now().millisecondsSinceEpoch;
       final fileName =
-          'modified_${_currentFileName?.replaceAll('.pdf', '')}_$timestamp.pdf';
-      final file = File('${output.path}/$fileName');
-      await file.writeAsBytes(await pdf.save());
+          'modified_${_currentFileName?.replaceAll('.pdf', '') ?? 'document'}_$timestamp.pdf';
+      String? savedPath;
+      if (!kIsWeb) {
+        final tempDirPath =
+            await PlatformFileHelper.getTemporaryDirectoryPath();
+        if (tempDirPath != null) {
+          savedPath = '$tempDirPath/$fileName';
+          await PlatformFileHelper.writeBytesToFile(savedPath, pdfBytes);
+        }
+      } else {
+        savedPath = PlatformFileHelper.registerMemoryFile(fileName, pdfBytes);
+      }
 
       setState(() {
         _hasUnsavedChanges = false;
         _editHistory.clear();
         _currentEditIndex = -1;
-        _lastSavedPath = file.path;
+        _lastSavedPath = savedPath;
       });
 
       _showSnackBar('Changes saved successfully');
 
       // Show save options
-      _showSaveOptions(file);
+      _showSaveOptions(pdfBytes, fileName, savedPath);
     } catch (e) {
       _showSnackBar('Error saving changes: $e');
     } finally {
@@ -7549,16 +7516,25 @@ class _EnhancedPdfReaderScreenState extends State<EnhancedPdfReaderScreen>
     }
   }
 
-  void _showSaveOptions(File file) {
+  void _showSaveOptions(
+    Uint8List pdfBytes,
+    String fileName,
+    String? savedPath,
+  ) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) => _buildSaveOptionsSheet(file),
+      builder: (context) =>
+          _buildSaveOptionsSheet(pdfBytes, fileName, savedPath),
     );
   }
 
-  Widget _buildSaveOptionsSheet(File file) {
+  Widget _buildSaveOptionsSheet(
+    Uint8List pdfBytes,
+    String fileName,
+    String? savedPath,
+  ) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
@@ -7617,7 +7593,7 @@ class _EnhancedPdfReaderScreenState extends State<EnhancedPdfReaderScreen>
                     subtitle: const Text('Save PDF to your downloads folder'),
                     onTap: () {
                       Navigator.pop(context);
-                      _saveToDownloads(file);
+                      _saveToDownloads(pdfBytes, fileName);
                     },
                   ),
 
@@ -7628,7 +7604,7 @@ class _EnhancedPdfReaderScreenState extends State<EnhancedPdfReaderScreen>
                     subtitle: const Text('Choose where to save the PDF'),
                     onTap: () {
                       Navigator.pop(context);
-                      _saveAs(file);
+                      _saveAs(pdfBytes, fileName);
                     },
                   ),
 
@@ -7639,7 +7615,7 @@ class _EnhancedPdfReaderScreenState extends State<EnhancedPdfReaderScreen>
                     subtitle: const Text('Share the PDF with other apps'),
                     onTap: () {
                       Navigator.pop(context);
-                      _sharePdf(file);
+                      _sharePdf(pdfBytes, fileName, savedPath);
                     },
                   ),
                 ],
@@ -7653,46 +7629,47 @@ class _EnhancedPdfReaderScreenState extends State<EnhancedPdfReaderScreen>
     );
   }
 
-  Future<void> _saveToDownloads(File sourceFile) async {
+  Future<void> _saveToDownloads(Uint8List pdfBytes, String fileName) async {
     try {
-      if (Platform.isAndroid) {
-        // For Android, use the downloads directory
-        final directory = Directory('/storage/emulated/0/Download');
-        if (!await directory.exists()) {
-          await directory.create(recursive: true);
-        }
-
-        final fileName = sourceFile.path.split('/').last;
-        final destinationFile = File('${directory.path}/$fileName');
-        await sourceFile.copy(destinationFile.path);
-
-        _showSnackBar('PDF saved to Downloads folder');
-      } else if (Platform.isIOS) {
-        // For iOS, use the documents directory
-        final directory = await getApplicationDocumentsDirectory();
-        final fileName = sourceFile.path.split('/').last;
-        final destinationFile = File('${directory.path}/$fileName');
-        await sourceFile.copy(destinationFile.path);
-
-        _showSnackBar('PDF saved to Documents folder');
+      final saved = await PlatformFileHelper.saveOrDownloadBytes(
+        pdfBytes,
+        fileName,
+        mimeType: 'application/pdf',
+      );
+      if (saved) {
+        _showSnackBar(
+          kIsWeb ? 'PDF download started' : 'PDF saved to Downloads folder',
+        );
+      } else {
+        _showSnackBar('Could not save PDF');
       }
     } catch (e) {
       _showSnackBar('Error saving PDF: $e');
     }
   }
 
-  Future<void> _saveAs(File sourceFile) async {
+  Future<void> _saveAs(Uint8List pdfBytes, String fileName) async {
     try {
+      if (kIsWeb) {
+        await PlatformFileHelper.saveOrDownloadBytes(
+          pdfBytes,
+          fileName,
+          mimeType: 'application/pdf',
+        );
+        _showSnackBar('PDF downloaded successfully');
+        return;
+      }
+
       final result = await FilePicker.platform.saveFile(
         dialogTitle: 'Save PDF As',
-        fileName: sourceFile.path.split('/').last,
+        fileName: fileName,
         type: FileType.custom,
         allowedExtensions: ['pdf'],
+        bytes: pdfBytes,
       );
 
       if (result != null) {
-        final destinationFile = File(result);
-        await sourceFile.copy(destinationFile.path);
+        await PlatformFileHelper.writeBytesToFile(result, pdfBytes);
         _showSnackBar('PDF saved successfully');
       }
     } catch (e) {
@@ -7700,10 +7677,17 @@ class _EnhancedPdfReaderScreenState extends State<EnhancedPdfReaderScreen>
     }
   }
 
-  Future<void> _sharePdf(File file) async {
+  Future<void> _sharePdf(
+    Uint8List pdfBytes,
+    String fileName,
+    String? savedPath,
+  ) async {
     try {
-      await Share.shareXFiles(
-        [XFile(file.path)],
+      await PlatformFileHelper.shareBytesOrFile(
+        bytes: pdfBytes,
+        filePath: savedPath,
+        fileName: fileName,
+        mimeType: 'application/pdf',
         text: 'Check out this PDF',
       );
     } catch (e) {

@@ -1,8 +1,9 @@
 import 'dart:async';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../utils/platform_info.dart';
+import 'notification_resources.dart';
 
 /// Advanced notification service with rich notifications and actions
 class AdvancedNotificationService {
@@ -44,18 +45,29 @@ class AdvancedNotificationService {
     _onNotificationAction = onNotificationAction;
     _prefs = await SharedPreferences.getInstance();
 
+    if (!PlatformInfo.supportsLocalNotifications) {
+      _isInitialized = true;
+      return;
+    }
+
     // Initialize notification settings
     const androidSettings =
-        AndroidInitializationSettings('@mipmap/ic_launcher');
+        AndroidInitializationSettings('@drawable/$androidNotificationIcon');
     const iosSettings = DarwinInitializationSettings(
       requestAlertPermission: true,
       requestBadgePermission: true,
       requestSoundPermission: true,
     );
+    const windowsSettings = WindowsInitializationSettings(
+      appName: 'FocusBro',
+      appUserModelId: 'com.focusbro.desktop',
+      guid: 'd49b0314-ee7a-4626-bf79-97cdb8a991bb',
+    );
 
     const initSettings = InitializationSettings(
       android: androidSettings,
       iOS: iosSettings,
+      windows: windowsSettings,
     );
 
     await _notifications.initialize(
@@ -64,7 +76,7 @@ class AdvancedNotificationService {
     );
 
     // Create notification channels for Android
-    if (Platform.isAndroid) {
+    if (PlatformInfo.isAndroid) {
       await _createNotificationChannels();
     }
 
@@ -131,12 +143,12 @@ class AdvancedNotificationService {
 
   /// Request notification permissions
   Future<bool> _requestPermissions() async {
-    if (Platform.isAndroid) {
+    if (PlatformInfo.isAndroid) {
       final androidPlugin =
           _notifications.resolvePlatformSpecificImplementation<
               AndroidFlutterLocalNotificationsPlugin>();
       return await androidPlugin?.requestNotificationsPermission() ?? false;
-    } else if (Platform.isIOS) {
+    } else if (PlatformInfo.isIOS) {
       final iosPlugin = _notifications.resolvePlatformSpecificImplementation<
           IOSFlutterLocalNotificationsPlugin>();
       return await iosPlugin?.requestPermissions(
@@ -163,6 +175,8 @@ class AdvancedNotificationService {
     required int sessionNumber,
     required int totalSessions,
   }) async {
+    if (!PlatformInfo.supportsLocalNotifications) return;
+
     const androidDetails = AndroidNotificationDetails(
       _focusChannelId,
       'Focus Sessions',
@@ -174,17 +188,10 @@ class AdvancedNotificationService {
       showProgress: true,
       maxProgress: 100,
       progress: 0,
+      icon: '@drawable/$androidNotificationIcon',
       actions: [
-        AndroidNotificationAction(
-          _pauseActionId,
-          'Pause',
-          icon: DrawableResourceAndroidBitmap('@drawable/ic_pause'),
-        ),
-        AndroidNotificationAction(
-          _skipActionId,
-          'Skip',
-          icon: DrawableResourceAndroidBitmap('@drawable/ic_skip'),
-        ),
+        AndroidNotificationAction(_pauseActionId, 'Pause'),
+        AndroidNotificationAction(_skipActionId, 'Skip'),
       ],
     );
 
@@ -197,6 +204,7 @@ class AdvancedNotificationService {
     const details = NotificationDetails(
       android: androidDetails,
       iOS: iosDetails,
+      windows: WindowsNotificationDetails(),
     );
 
     await _notifications.show(
@@ -214,6 +222,8 @@ class AdvancedNotificationService {
     required int sessionNumber,
     required int totalSessions,
   }) async {
+    if (!PlatformInfo.supportsLocalNotifications) return;
+
     final progress =
         ((totalSeconds - remainingSeconds) / totalSeconds * 100).round();
     final remainingMinutes = (remainingSeconds / 60).ceil();
@@ -229,6 +239,7 @@ class AdvancedNotificationService {
       showProgress: true,
       maxProgress: 100,
       progress: progress,
+      icon: '@drawable/$androidNotificationIcon',
       actions: const [
         AndroidNotificationAction(
           _pauseActionId,
@@ -250,6 +261,7 @@ class AdvancedNotificationService {
     final details = NotificationDetails(
       android: androidDetails,
       iOS: iosDetails,
+      windows: const WindowsNotificationDetails(),
     );
 
     await _notifications.show(
@@ -266,6 +278,8 @@ class AdvancedNotificationService {
     required int totalSessions,
     required int breakDurationMinutes,
   }) async {
+    if (!PlatformInfo.supportsLocalNotifications) return;
+
     const androidDetails = AndroidNotificationDetails(
       _focusChannelId,
       'Focus Sessions',
@@ -273,17 +287,10 @@ class AdvancedNotificationService {
       importance: Importance.high,
       priority: Priority.high,
       autoCancel: true,
+      icon: '@drawable/$androidNotificationIcon',
       actions: [
-        AndroidNotificationAction(
-          _startBreakActionId,
-          'Start Break',
-          icon: DrawableResourceAndroidBitmap('@drawable/ic_break'),
-        ),
-        AndroidNotificationAction(
-          _extendActionId,
-          'Extend Session',
-          icon: DrawableResourceAndroidBitmap('@drawable/ic_extend'),
-        ),
+        AndroidNotificationAction(_startBreakActionId, 'Start Break'),
+        AndroidNotificationAction(_extendActionId, 'Extend Session'),
       ],
     );
 
@@ -296,6 +303,7 @@ class AdvancedNotificationService {
     const details = NotificationDetails(
       android: androidDetails,
       iOS: iosDetails,
+      windows: WindowsNotificationDetails(),
     );
 
     await _notifications.show(
@@ -311,6 +319,8 @@ class AdvancedNotificationService {
     required int durationMinutes,
     required bool isLongBreak,
   }) async {
+    if (!PlatformInfo.supportsLocalNotifications) return;
+
     const androidDetails = AndroidNotificationDetails(
       _breakChannelId,
       'Break Sessions',
@@ -319,12 +329,9 @@ class AdvancedNotificationService {
       priority: Priority.high,
       ongoing: true,
       autoCancel: false,
+      icon: '@drawable/$androidNotificationIcon',
       actions: [
-        AndroidNotificationAction(
-          _skipActionId,
-          'Skip Break',
-          icon: DrawableResourceAndroidBitmap('@drawable/ic_skip'),
-        ),
+        AndroidNotificationAction(_skipActionId, 'Skip Break'),
       ],
     );
 
@@ -337,6 +344,7 @@ class AdvancedNotificationService {
     const details = NotificationDetails(
       android: androidDetails,
       iOS: iosDetails,
+      windows: WindowsNotificationDetails(),
     );
 
     final breakType = isLongBreak ? 'Long Break' : 'Break';
@@ -350,6 +358,8 @@ class AdvancedNotificationService {
 
   /// Show break session completed notification
   Future<void> showBreakSessionCompleted() async {
+    if (!PlatformInfo.supportsLocalNotifications) return;
+
     const androidDetails = AndroidNotificationDetails(
       _breakChannelId,
       'Break Sessions',
@@ -357,12 +367,9 @@ class AdvancedNotificationService {
       importance: Importance.high,
       priority: Priority.high,
       autoCancel: true,
+      icon: '@drawable/$androidNotificationIcon',
       actions: [
-        AndroidNotificationAction(
-          _resumeActionId,
-          'Start Focus',
-          icon: DrawableResourceAndroidBitmap('@drawable/ic_play'),
-        ),
+        AndroidNotificationAction(_resumeActionId, 'Start Focus'),
       ],
     );
 
@@ -375,6 +382,7 @@ class AdvancedNotificationService {
     const details = NotificationDetails(
       android: androidDetails,
       iOS: iosDetails,
+      windows: WindowsNotificationDetails(),
     );
 
     await _notifications.show(
@@ -391,6 +399,8 @@ class AdvancedNotificationService {
     required String description,
     required String icon,
   }) async {
+    if (!PlatformInfo.supportsLocalNotifications) return;
+
     const androidDetails = AndroidNotificationDetails(
       _achievementChannelId,
       'Achievements',
@@ -398,6 +408,7 @@ class AdvancedNotificationService {
       importance: Importance.defaultImportance,
       priority: Priority.defaultPriority,
       autoCancel: true,
+      icon: '@drawable/$androidNotificationIcon',
     );
 
     const iosDetails = DarwinNotificationDetails(
@@ -409,6 +420,7 @@ class AdvancedNotificationService {
     const details = NotificationDetails(
       android: androidDetails,
       iOS: iosDetails,
+      windows: WindowsNotificationDetails(),
     );
 
     await _notifications.show(
@@ -424,6 +436,8 @@ class AdvancedNotificationService {
     required String message,
     required DateTime scheduledTime,
   }) async {
+    if (!PlatformInfo.supportsLocalNotifications) return;
+
     const androidDetails = AndroidNotificationDetails(
       _reminderChannelId,
       'Reminders',
@@ -431,6 +445,7 @@ class AdvancedNotificationService {
       importance: Importance.defaultImportance,
       priority: Priority.defaultPriority,
       autoCancel: true,
+      icon: '@drawable/$androidNotificationIcon',
     );
 
     const iosDetails = DarwinNotificationDetails(
@@ -442,6 +457,7 @@ class AdvancedNotificationService {
     const details = NotificationDetails(
       android: androidDetails,
       iOS: iosDetails,
+      windows: WindowsNotificationDetails(),
     );
 
     await _notifications.show(
@@ -456,6 +472,8 @@ class AdvancedNotificationService {
   Future<void> showStreakMilestone({
     required int streakDays,
   }) async {
+    if (!PlatformInfo.supportsLocalNotifications) return;
+
     const androidDetails = AndroidNotificationDetails(
       _achievementChannelId,
       'Achievements',
@@ -463,6 +481,7 @@ class AdvancedNotificationService {
       importance: Importance.defaultImportance,
       priority: Priority.defaultPriority,
       autoCancel: true,
+      icon: '@drawable/$androidNotificationIcon',
     );
 
     const iosDetails = DarwinNotificationDetails(
@@ -474,6 +493,7 @@ class AdvancedNotificationService {
     const details = NotificationDetails(
       android: androidDetails,
       iOS: iosDetails,
+      windows: WindowsNotificationDetails(),
     );
 
     String message;
@@ -497,16 +517,19 @@ class AdvancedNotificationService {
 
   /// Cancel focus session notification
   Future<void> cancelFocusSessionNotification() async {
+    if (!PlatformInfo.supportsLocalNotifications) return;
     await _notifications.cancel(_focusNotificationId);
   }
 
   /// Cancel break session notification
   Future<void> cancelBreakSessionNotification() async {
+    if (!PlatformInfo.supportsLocalNotifications) return;
     await _notifications.cancel(_breakNotificationId);
   }
 
   /// Cancel all notifications
   Future<void> cancelAllNotifications() async {
+    if (!PlatformInfo.supportsLocalNotifications) return;
     await _notifications.cancelAll();
   }
 
@@ -516,7 +539,9 @@ class AdvancedNotificationService {
     required String message,
   }) async {
     // Cancel existing reminder
-    await _notifications.cancel(_reminderNotificationId);
+    if (PlatformInfo.supportsLocalNotifications) {
+      await _notifications.cancel(_reminderNotificationId);
+    }
 
     // Schedule new reminder
     final now = DateTime.now();
@@ -547,19 +572,21 @@ class AdvancedNotificationService {
 
   /// Cancel daily reminder
   Future<void> cancelDailyReminder() async {
-    await _notifications.cancel(_reminderNotificationId);
+    if (PlatformInfo.supportsLocalNotifications) {
+      await _notifications.cancel(_reminderNotificationId);
+    }
     await _prefs?.setBool('reminder_enabled', false);
   }
 
   /// Check if notifications are enabled
   Future<bool> areNotificationsEnabled() async {
-    if (Platform.isAndroid) {
+    if (PlatformInfo.isAndroid) {
       final androidPlugin =
           _notifications.resolvePlatformSpecificImplementation<
               AndroidFlutterLocalNotificationsPlugin>();
       return await androidPlugin?.areNotificationsEnabled() ?? false;
     }
-    return true; // iOS handles this at the system level
+    return true;
   }
 
   /// Get notification settings

@@ -8,8 +8,8 @@ import '../widgets/music_import_dialog.dart';
 import '../widgets/create_playlist_dialog.dart';
 import '../widgets/music_library_dialog.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:path_provider/path_provider.dart';
-import 'dart:io';
+import '../utils/platform_file_helper.dart';
+import '../utils/platform_info.dart';
 import '../providers/focus_provider.dart';
 import '../theme/theme_provider.dart';
 import '../screens/enhanced_analytics_screen.dart';
@@ -2557,38 +2557,20 @@ class _ClearCacheDialogState extends State<_ClearCacheDialog> {
       int totalClearedBytes = 0;
 
       // Clear temporary directory
-      final tempDir = await getTemporaryDirectory();
-      if (await tempDir.exists()) {
-        final tempFiles = tempDir.listSync(recursive: true);
-        for (final file in tempFiles) {
-          if (file is File) {
-            try {
-              final fileSize = await file.length();
-              await file.delete();
-              totalClearedBytes += fileSize;
-            } catch (e) {
-              debugPrint('Error deleting temp file: $e');
-            }
-          }
-        }
+      final tempPath = await PlatformFileHelper.getTemporaryDirectoryPath();
+      if (tempPath != null) {
+        totalClearedBytes +=
+            await PlatformFileHelper.getDirectorySizeBytes(tempPath);
+        await PlatformFileHelper.clearDirectoryContents(tempPath);
       }
 
       // Clear application cache directory
       try {
-        final cacheDir = await getApplicationCacheDirectory();
-        if (await cacheDir.exists()) {
-          final cacheFiles = cacheDir.listSync(recursive: true);
-          for (final file in cacheFiles) {
-            if (file is File) {
-              try {
-                final fileSize = await file.length();
-                await file.delete();
-                totalClearedBytes += fileSize;
-              } catch (e) {
-                debugPrint('Error deleting cache file: $e');
-              }
-            }
-          }
+        final cachePath = await PlatformFileHelper.getCacheDirectoryPath();
+        if (cachePath != null) {
+          totalClearedBytes +=
+              await PlatformFileHelper.getDirectorySizeBytes(cachePath);
+          await PlatformFileHelper.clearDirectoryContents(cachePath);
         }
       } catch (e) {
         debugPrint('Error accessing cache directory: $e');
@@ -4600,7 +4582,7 @@ class _AppInfoDialogState extends State<_AppInfoDialog> {
       final deviceInfoPlugin = DeviceInfoPlugin();
       Map<String, String> deviceData = {};
 
-      if (Platform.isAndroid) {
+      if (PlatformInfo.isAndroid) {
         final androidInfo = await deviceInfoPlugin.androidInfo;
         deviceData = {
           'Platform': 'Android',
@@ -4610,7 +4592,7 @@ class _AppInfoDialogState extends State<_AppInfoDialog> {
           'Manufacturer': androidInfo.manufacturer,
           'Brand': androidInfo.brand,
         };
-      } else if (Platform.isIOS) {
+      } else if (PlatformInfo.isIOS) {
         final iosInfo = await deviceInfoPlugin.iosInfo;
         deviceData = {
           'Platform': 'iOS',
@@ -4618,6 +4600,22 @@ class _AppInfoDialogState extends State<_AppInfoDialog> {
           'Model': iosInfo.model,
           'Name': iosInfo.name,
         };
+      } else if (PlatformInfo.isWindows) {
+        final windowsInfo = await deviceInfoPlugin.windowsInfo;
+        deviceData = {
+          'Platform': 'Windows',
+          'Computer': windowsInfo.computerName,
+          'Product': windowsInfo.productName,
+          'Build': windowsInfo.buildNumber.toString(),
+        };
+      } else if (PlatformInfo.isWeb) {
+        final webInfo = await deviceInfoPlugin.webBrowserInfo;
+        deviceData = {
+          'Platform': 'Web',
+          'Browser': webInfo.browserName.name,
+        };
+      } else {
+        deviceData = {'Platform': PlatformInfo.operatingSystem};
       }
 
       if (mounted) {
@@ -4931,16 +4929,25 @@ class _StorageUsageDialogState extends State<_StorageUsageDialog> {
   Future<void> _loadStorageInfo() async {
     try {
       // Get app directory paths
-      final appDocDir = await getApplicationDocumentsDirectory();
-      final appSupportDir = await getApplicationSupportDirectory();
-      final tempDir = await getTemporaryDirectory();
-      final cacheDir = await getApplicationCacheDirectory();
+      final appDocPath = await PlatformFileHelper.getDocumentsDirectoryPath();
+      final appSupportPath =
+          await PlatformFileHelper.getApplicationSupportDirectoryPath();
+      final tempPath = await PlatformFileHelper.getTemporaryDirectoryPath();
+      final cachePath = await PlatformFileHelper.getCacheDirectoryPath();
 
       // Calculate directory sizes
-      final appDocSize = await _calculateDirectorySize(appDocDir);
-      final appSupportSize = await _calculateDirectorySize(appSupportDir);
-      final tempSize = await _calculateDirectorySize(tempDir);
-      final cacheSize = await _calculateDirectorySize(cacheDir);
+      final appDocSize = appDocPath != null
+          ? await PlatformFileHelper.getDirectorySizeBytes(appDocPath)
+          : 0;
+      final appSupportSize = appSupportPath != null
+          ? await PlatformFileHelper.getDirectorySizeBytes(appSupportPath)
+          : 0;
+      final tempSize = tempPath != null
+          ? await PlatformFileHelper.getDirectorySizeBytes(tempPath)
+          : 0;
+      final cacheSize = cachePath != null
+          ? await PlatformFileHelper.getDirectorySizeBytes(cachePath)
+          : 0;
 
       // Get SharedPreferences size
       final prefs = await SharedPreferences.getInstance();
@@ -4950,22 +4957,22 @@ class _StorageUsageDialogState extends State<_StorageUsageDialog> {
         setState(() {
           _storageInfo = {
             'app_documents': {
-              'path': appDocDir.path,
+              'path': appDocPath ?? 'Browser / IndexedDB',
               'size': appDocSize,
               'description': 'User documents and data files',
             },
             'app_support': {
-              'path': appSupportDir.path,
+              'path': appSupportPath ?? 'Browser Storage',
               'size': appSupportSize,
               'description': 'Application support files',
             },
             'cache': {
-              'path': cacheDir.path,
+              'path': cachePath ?? 'Memory Cache',
               'size': cacheSize,
               'description': 'Temporary cache files',
             },
             'temp': {
-              'path': tempDir.path,
+              'path': tempPath ?? 'Temporary Memory',
               'size': tempSize,
               'description': 'Temporary files',
             },
@@ -4991,27 +4998,6 @@ class _StorageUsageDialogState extends State<_StorageUsageDialog> {
           _isLoading = false;
         });
       }
-    }
-  }
-
-  Future<int> _calculateDirectorySize(Directory directory) async {
-    try {
-      if (!await directory.exists()) return 0;
-
-      int totalSize = 0;
-      await for (final entity in directory.list(recursive: true)) {
-        if (entity is File) {
-          try {
-            final stat = await entity.stat();
-            totalSize += stat.size;
-          } catch (e) {
-            // Skip files that can't be accessed
-          }
-        }
-      }
-      return totalSize;
-    } catch (e) {
-      return 0;
     }
   }
 
@@ -5363,32 +5349,14 @@ class _StorageUsageDialogState extends State<_StorageUsageDialog> {
 
   Future<void> _clearCache() async {
     try {
-      final cacheDir = await getApplicationCacheDirectory();
-      final tempDir = await getTemporaryDirectory();
+      final cachePath = await PlatformFileHelper.getCacheDirectoryPath();
+      final tempPath = await PlatformFileHelper.getTemporaryDirectoryPath();
 
-      // Clear cache directory
-      if (await cacheDir.exists()) {
-        await for (final entity in cacheDir.list()) {
-          try {
-            await entity.delete(recursive: true);
-          } catch (e) {
-            // Skip files that can't be deleted
-          }
-        }
+      if (cachePath != null) {
+        await PlatformFileHelper.clearDirectoryContents(cachePath);
       }
-
-      // Clear temp directory (be careful with this)
-      if (await tempDir.exists()) {
-        await for (final entity in tempDir.list()) {
-          try {
-            if (entity.path.contains('focusbro') ||
-                entity.path.contains('flutter')) {
-              await entity.delete(recursive: true);
-            }
-          } catch (e) {
-            // Skip files that can't be deleted
-          }
-        }
+      if (tempPath != null) {
+        await PlatformFileHelper.clearDirectoryContents(tempPath);
       }
 
       if (mounted) {

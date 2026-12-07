@@ -15,6 +15,19 @@ String _firstMatch(String text, RegExp pattern, String label) {
 
 void main() {
   group('Android release readiness configuration', () {
+    test('analytics PDF export uses the public PDF page format import', () {
+      final analytics = _readProjectFile(
+        'lib/screens/enhanced_analytics_screen.dart',
+      );
+
+      expect(
+        analytics,
+        contains("import 'package:pdf/pdf.dart' show PdfPageFormat;"),
+      );
+      expect(analytics, contains('pageFormat: PdfPageFormat.a4'));
+      expect(analytics, isNot(contains('pw.PdfPageFormat.a4')));
+    });
+
     test('applicationId matches namespace and Firebase Android package', () {
       final buildGradle = _readProjectFile('android/app/build.gradle');
       final googleServices = jsonDecode(
@@ -66,20 +79,68 @@ void main() {
       expect(googleServicesAppIds, contains(firebaseAndroidAppId));
     });
 
+    test('analytics export dialog receives its parent data and selected period',
+        () {
+      final analyticsScreen = _readProjectFile(
+        'lib/screens/enhanced_analytics_screen.dart',
+      );
+
+      expect(
+        analyticsScreen,
+        matches(
+          RegExp(
+            r'child:\s*_DetailedInsightsDialog\(\s*analyticsData:\s*_analyticsData,\s*selectedTimeRange:\s*_selectedTimeRange,\s*\)',
+          ),
+        ),
+      );
+      expect(
+        analyticsScreen,
+        contains('final Map<String, dynamic> analyticsData;'),
+      );
+      expect(analyticsScreen, contains('final String selectedTimeRange;'));
+      final dialogStart = analyticsScreen.indexOf(
+        'class _DetailedInsightsDialogState',
+      );
+      expect(dialogStart, isNonNegative);
+      final dialogSource = analyticsScreen.substring(dialogStart);
+      expect(dialogSource, contains('widget.analyticsData'));
+      expect(dialogSource, contains('widget.selectedTimeRange'));
+      expect(dialogSource, isNot(contains("_analyticsData['")));
+      expect(dialogSource, isNot(contains(r'$_selectedTimeRange')));
+    });
+
     test('release signing uses key.properties and never debug signing', () {
       final buildGradle = _readProjectFile('android/app/build.gradle');
       final gitignore = _readProjectFile('.gitignore');
 
       expect(buildGradle, contains("rootProject.file('key.properties')"));
       expect(buildGradle, contains('hasReleaseSigningConfig'));
+      expect(buildGradle, contains('signingConfigs.release'));
+      expect(buildGradle, contains('gradle.taskGraph.whenReady'));
+      expect(buildGradle, contains('taskGraph.allTasks'));
       expect(
-          buildGradle, isNot(contains('signingConfig signingConfigs.debug')));
+        buildGradle,
+        isNot(contains('gradle.startParameter.taskNames')),
+      );
+      for (final property in <String>[
+        'storeFile',
+        'storePassword',
+        'keyAlias',
+        'keyPassword',
+      ]) {
+        expect(buildGradle, contains(property));
+      }
+      expect(
+        buildGradle,
+        isNot(contains('signingConfig signingConfigs.debug')),
+      );
       expect(
         buildGradle,
         isNot(contains('signingConfig = signingConfigs.debug')),
       );
       expect(gitignore, contains('/android/key.properties'));
       expect(gitignore, contains('/android/app/*.jks'));
+      expect(gitignore, contains('/android/app/*.keystore'));
     });
   });
 }

@@ -2,12 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
-import 'dart:io';
 import 'dart:convert';
 import 'dart:typed_data';
+import '../utils/platform_file_helper.dart';
+import '../utils/platform_info.dart';
 import '../models/note.dart';
 import '../providers/note_provider.dart';
 import '../widgets/voice_notes_demo_dialog.dart';
@@ -2042,14 +2042,9 @@ class _EnhancedNotesScreenState extends State<EnhancedNotesScreen>
   Future<void> _shareExportedData(
       List<int> exportData, String fileName, String format) async {
     try {
-      // Create temporary file for sharing
-      final tempDir = await getTemporaryDirectory();
-      final tempFile = File('${tempDir.path}/$fileName');
-      await tempFile.writeAsBytes(exportData, flush: true);
-
-      // Share the file
-      await Share.shareXFiles(
-        [XFile(tempFile.path)],
+      await PlatformFileHelper.shareBytesOrFile(
+        bytes: Uint8List.fromList(exportData),
+        fileName: fileName,
         text: 'FocusBro Notes Export - $format Format',
         subject: 'My Notes from FocusBro',
       );
@@ -2077,24 +2072,43 @@ class _EnhancedNotesScreenState extends State<EnhancedNotesScreen>
   Future<void> _saveExportedDataToFile(
       List<int> exportData, String fileName, String format) async {
     try {
-      // Get documents directory
-      final directory = await getApplicationDocumentsDirectory();
-      final file = File('${directory.path}/$fileName');
+      final bytes = Uint8List.fromList(exportData);
+      if (PlatformInfo.isWeb) {
+        await PlatformFileHelper.saveOrDownloadBytes(bytes, fileName);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Notes downloaded as $format: $fileName'),
+              backgroundColor: Colors.green,
+              duration: const Duration(seconds: 4),
+            ),
+          );
+        }
+        return;
+      }
 
-      // Write data to file
-      await file.writeAsBytes(exportData, flush: true);
+      final directoryPath =
+          await PlatformFileHelper.getDocumentsDirectoryPath();
+      if (directoryPath == null) {
+        throw StateError('Documents directory unavailable');
+      }
+      final filePath = '$directoryPath/$fileName';
+      await PlatformFileHelper.writeBytesToFile(filePath, bytes);
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Notes saved as $format to: ${file.path}'),
+            content: Text('Notes saved as $format to: $filePath'),
             backgroundColor: Colors.green,
             duration: const Duration(seconds: 5),
             action: SnackBarAction(
               label: 'Share',
               textColor: Colors.white,
               onPressed: () async {
-                await Share.shareXFiles([XFile(file.path)]);
+                await PlatformFileHelper.shareBytesOrFile(
+                  filePath: filePath,
+                  fileName: fileName,
+                );
               },
             ),
           ),
@@ -2132,10 +2146,13 @@ class _EnhancedNotesScreenState extends State<EnhancedNotesScreen>
       // Read file content
       if (file.bytes != null) {
         // Web or when file is loaded as bytes
-        jsonData = String.fromCharCodes(file.bytes!);
+        jsonData = utf8.decode(file.bytes!, allowMalformed: true);
       } else if (file.path != null) {
         // Mobile/Desktop with file path
-        final fileContent = await File(file.path!).readAsString();
+        final fileContent = await PlatformFileHelper.readFileString(file.path!);
+        if (fileContent == null) {
+          throw Exception('Unable to read file content');
+        }
         jsonData = fileContent;
       } else {
         throw Exception('Unable to read file content');
@@ -2344,14 +2361,11 @@ class _EnhancedNotesScreenState extends State<EnhancedNotesScreen>
       final fileName =
           'note_${ValidationHelper.sanitizeFileName(note.title)}_${DateTime.now().millisecondsSinceEpoch}.json';
 
-      // Create temporary file
-      final tempDir = await getTemporaryDirectory();
-      final tempFile = File('${tempDir.path}/$fileName');
-      await tempFile.writeAsString(jsonData);
-
       // Share the file
-      await Share.shareXFiles(
-        [XFile(tempFile.path)],
+      await PlatformFileHelper.shareBytesOrFile(
+        bytes: Uint8List.fromList(utf8.encode(jsonData)),
+        fileName: fileName,
+        mimeType: 'application/json',
         text: 'Note: ${note.title}',
         subject: 'FocusBro Note Export',
       );

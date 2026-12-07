@@ -288,23 +288,21 @@ class ReleaseHardeningService {
   Future<ReleaseCheck> _checkCloudSync() async {
     final sync = CloudSyncService();
     await sync.initialize();
-    final readiness = await sync.getBackendReadiness();
 
-    if (!readiness.remoteBackendConfigured) {
+    if (!sync.isAuthAvailable) {
       return ReleaseCheck(
         id: 'cloud_sync',
         title: 'Cloud sync',
-        message: readiness.message,
+        message: sync.currentStatusMessage,
         severity: ReleaseCheckSeverity.warning,
-        action:
-            'Configure Firebase/Supabase/custom backend for cross-device sync.',
+        action: 'Verify Firebase initialization for cross-device sync.',
       );
     }
 
     return ReleaseCheck(
       id: 'cloud_sync',
       title: 'Cloud sync',
-      message: readiness.message,
+      message: sync.currentStatusMessage,
       severity: ReleaseCheckSeverity.pass,
       action: 'Run cross-device conflict testing.',
     );

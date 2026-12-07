@@ -1,4 +1,6 @@
+# Copy this file to android/key.properties and replace every value.
+# Never commit android/key.properties or the upload keystore.
 storeFile=app/upload-keystore.jks
-storePassword=replace-with-keystore-password
-keyAlias=upload
-keyPassword=replace-with-key-password
+storePassword=REPLACE_WITH_STORE_PASSWORD
+keyAlias=REPLACE_WITH_KEY_ALIAS
+keyPassword=REPLACE_WITH_KEY_PASSWORD

@@ -1,10 +1,10 @@
 import 'dart:async';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../utils/error_handler.dart';
+import '../utils/platform_info.dart';
 
 /// Service for blocking social media apps and websites during focus sessions
 class SocialMediaBlockingService extends ChangeNotifier {
@@ -176,7 +176,7 @@ class SocialMediaBlockingService extends ChangeNotifier {
   /// Enable app blocking (limited implementation due to Flutter constraints)
   Future<bool> _enableAppBlocking() async {
     try {
-      if (Platform.isAndroid) {
+      if (PlatformInfo.isAndroid) {
         // Try to use native implementation for app monitoring
         final result = await _channel.invokeMethod('enableAppBlocking', {
           'packageNames': _blockedSocialApps,
@@ -201,7 +201,7 @@ class SocialMediaBlockingService extends ChangeNotifier {
   /// Disable app blocking
   Future<bool> _disableAppBlocking() async {
     try {
-      if (Platform.isAndroid) {
+      if (PlatformInfo.isAndroid) {
         final result = await _channel.invokeMethod('disableAppBlocking');
         if (result == true) {
           debugPrint('Native app blocking disabled');
@@ -352,6 +352,7 @@ class SocialMediaBlockingService extends ChangeNotifier {
 
   /// Get installed social media apps
   Future<List<String>> getInstalledSocialApps() async {
+    if (!PlatformInfo.isAndroid) return [];
     try {
       final result = await _channel.invokeMethod('getInstalledApps');
       if (result is List) {

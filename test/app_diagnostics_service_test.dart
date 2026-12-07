@@ -2,7 +2,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:focusbro/services/app_diagnostics_service.dart';
-import 'package:focusbro/services/cloud_sync_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -21,19 +20,13 @@ void main() {
     expect(snapshot.toJson()['cloudSyncReady'], isA<bool>());
   });
 
-  test('cloudSyncReady is false when firebase backend is not configured',
+  test('cloudSyncReady is false when firebase has not been initialized',
       () async {
-    final cloudSync = CloudSyncService();
-    await cloudSync.configureBackend(
-      provider: CloudSyncBackendProvider.firebase,
-      projectId: 'focusbro-test',
-    );
-
     final snapshot = await AppDiagnosticsService.instance.collect();
 
-    expect(
-        snapshot.cloudSync['provider'], CloudSyncBackendProvider.firebase.name);
+    expect(snapshot.cloudSync['provider'], 'localSnapshot');
     expect(snapshot.cloudSyncReady, isFalse);
-    expect(snapshot.cloudSync['missing_items'], isNotEmpty);
+    expect(snapshot.cloudSync['missing_items'],
+        contains('Firebase initialization'));
   });
 }

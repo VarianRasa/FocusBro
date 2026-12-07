@@ -76,7 +76,7 @@ dependencies:
   # Voice commands and TTS
   speech_to_text: ^7.0.0
   flutter_tts: ^3.8.5
-  record: ^5.0.4
+  record: 7.0.0
   just_audio: ^0.9.36
   firebase_core: ^4.7.0
   firebase_auth: ^6.4.0
@@ -84,6 +84,9 @@ dependencies:
   firebase_storage: ^13.1.0
   firebase_analytics: ^12.3.0
   firebase_crashlytics: ^5.2.0
+  sqflite_common_ffi_web: ^1.2.2
+  sqflite_common_ffi: ^2.4.7
+  web: ^1.1.1
 
   # Rich text editor (custom implementation)
   # Using native Flutter widgets for rich text editing
@@ -99,8 +102,6 @@ dev_dependencies:
   # rules and activating additional ones.
   flutter_lints: ^5.0.0
   flutter_launcher_icons: ^0.14.3
-  sqflite_common_ffi: ^2.3.0
-
   # Integration testing
   integration_test:
     sdk: flutter

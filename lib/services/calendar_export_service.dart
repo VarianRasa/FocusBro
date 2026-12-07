@@ -1,10 +1,10 @@
-import 'dart:io';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../models/task_model.dart';
+import '../utils/platform_file_helper.dart';
 
 class CalendarExportService {
   Future<int> shareDueTasks(List<Task> tasks) async {
@@ -13,15 +13,16 @@ class CalendarExportService {
 
     final content = createCalendarContent(dueTasks);
     if (kIsWeb) {
-      await Share.share(content, subject: 'FocusBro calendar events');
-    } else {
-      final directory = await getTemporaryDirectory();
-      final file = File(
-        '${directory.path}/focusbro_tasks_${DateTime.now().millisecondsSinceEpoch}.ics',
+      await PlatformFileHelper.saveOrDownloadBytes(
+        Uint8List.fromList(utf8.encode(content)),
+        'focusbro_tasks_${DateTime.now().millisecondsSinceEpoch}.ics',
+        mimeType: 'text/calendar',
       );
-      await file.writeAsString(content, flush: true);
-      await Share.shareXFiles(
-        [XFile(file.path, mimeType: 'text/calendar')],
+    } else {
+      await PlatformFileHelper.shareBytesOrFile(
+        bytes: Uint8List.fromList(utf8.encode(content)),
+        fileName: 'focusbro_tasks_${DateTime.now().millisecondsSinceEpoch}.ics',
+        mimeType: 'text/calendar',
         text: 'FocusBro calendar events',
       );
     }

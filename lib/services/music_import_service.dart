@@ -1,10 +1,9 @@
-import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:mime/mime.dart';
 import 'package:path/path.dart' as path;
-import 'package:path_provider/path_provider.dart';
 import '../models/music_track.dart';
+import '../utils/platform_file_helper.dart';
 
 /// Import progress callback
 typedef ImportProgressCallback = void Function(double progress, String status);
@@ -63,7 +62,7 @@ class MusicImportService {
         type: FileType.custom,
         allowedExtensions: supportedExtensions,
         allowMultiple: allowMultiple,
-        withData: false, // We'll read the file ourselves for better control
+        withData: kIsWeb,
         withReadStream: false,
       );
 
@@ -106,15 +105,17 @@ class MusicImportService {
 
       onProgress?.call(0.9, 'Finalizing import...');
 
-      // Copy files to app directory
-      for (int i = 0; i < importedTracks.length; i++) {
-        final track = importedTracks[i];
-        try {
-          final newPath =
-              await _copyFileToAppDirectory(track.filePath, track.title);
-          importedTracks[i] = track.copyWith(filePath: newPath);
-        } catch (e) {
-          errors.add('Failed to copy ${track.title}: $e');
+      // Copy files to app directory on IO platforms
+      if (!kIsWeb) {
+        for (int i = 0; i < importedTracks.length; i++) {
+          final track = importedTracks[i];
+          try {
+            final newPath =
+                await _copyFileToAppDirectory(track.filePath, track.title);
+            importedTracks[i] = track.copyWith(filePath: newPath);
+          } catch (e) {
+            errors.add('Failed to copy ${track.title}: $e');
+          }
         }
       }
 
@@ -143,27 +144,30 @@ class MusicImportService {
 
   /// Process a single file and extract metadata
   Future<MusicTrack?> _processFile(PlatformFile file) async {
-    if (file.path == null) return null;
+    if (file.path == null && file.bytes == null) return null;
 
     try {
-      final filePath = file.path!;
-      final fileExtension = path.extension(filePath).toLowerCase();
+      final filePath = file.path ??
+          PlatformFileHelper.registerMemoryFile(file.name, file.bytes!);
+      final fileExtension = path.extension(file.name).toLowerCase();
 
       // Validate file extension
-      if (!supportedExtensions.contains(fileExtension.substring(1))) {
+      if (fileExtension.isEmpty ||
+          !supportedExtensions.contains(fileExtension.substring(1))) {
         throw Exception('Unsupported file format: $fileExtension');
       }
 
       // Validate MIME type
-      final mimeType = lookupMimeType(filePath);
+      final mimeType = lookupMimeType(file.name);
       if (mimeType == null || !supportedMimeTypes.contains(mimeType)) {
         if (kDebugMode) {
-          print('Warning: Unknown MIME type for $filePath: $mimeType');
+          print('Warning: Unknown MIME type for ${file.name}: $mimeType');
         }
       }
 
       // Extract metadata
-      final metadata = await _extractMetadata(filePath);
+      final metadata =
+          await _extractMetadata(filePath, sizeOverride: file.size);
 
       // Generate unique ID
       final id =
@@ -194,12 +198,13 @@ class MusicImportService {
   }
 
   /// Extract metadata from audio file
-  Future<Map<String, dynamic>> _extractMetadata(String filePath) async {
+  Future<Map<String, dynamic>> _extractMetadata(
+    String filePath, {
+    int? sizeOverride,
+  }) async {
     try {
-      // For now, we'll use basic file information
-      // In a production app, you would use a proper metadata extraction library
-      final file = File(filePath);
-      final stat = await file.stat();
+      final fileSize =
+          sizeOverride ?? await PlatformFileHelper.fileLength(filePath);
 
       // Try to extract basic info from filename
       final fileName = path.basenameWithoutExtension(filePath);
@@ -220,11 +225,11 @@ class MusicImportService {
         'artist': artist,
         'album': null,
         'genre': null,
-        'duration': null, // Would need audio analysis for this
+        'duration': null,
         'year': null,
         'trackNumber': null,
-        'fileSize': stat.size,
-        'lastModified': stat.modified,
+        'fileSize': fileSize,
+        'lastModified': DateTime.now(),
       };
     } catch (e) {
       if (kDebugMode) {
@@ -321,22 +326,16 @@ class MusicImportService {
   Future<String> _copyFileToAppDirectory(
       String sourcePath, String trackTitle) async {
     try {
-      final appDir = await getApplicationDocumentsDirectory();
-      final musicDir = Directory('${appDir.path}/music');
+      final appDirPath = await PlatformFileHelper.getDocumentsDirectoryPath();
+      if (appDirPath == null) return sourcePath;
+      final musicDirPath = '$appDirPath/music';
+      await PlatformFileHelper.ensureDirectory(musicDirPath);
 
-      // Create music directory if it doesn't exist
-      if (!await musicDir.exists()) {
-        await musicDir.create(recursive: true);
-      }
-
-      final sourceFile = File(sourcePath);
       final extension = path.extension(sourcePath);
       final safeFileName = _sanitizeFileName(trackTitle) + extension;
-      final destinationPath = '${musicDir.path}/$safeFileName';
+      final destinationPath = '$musicDirPath/$safeFileName';
 
-      // Copy file
-      await sourceFile.copy(destinationPath);
-
+      await PlatformFileHelper.copyFile(sourcePath, destinationPath);
       return destinationPath;
     } catch (e) {
       if (kDebugMode) {

@@ -1,12 +1,12 @@
-import 'dart:io';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:path_provider/path_provider.dart';
 import '../models/voice_note.dart';
 import '../utils/error_handler.dart';
+import '../utils/platform_file_helper.dart';
+import '../utils/platform_info.dart';
 
 /// Enhanced Voice Notes Service with transcription and storage
 class VoiceNotesService {
@@ -41,11 +41,13 @@ class VoiceNotesService {
       // Load saved voice notes
       await _loadVoiceNotes();
 
-      // Check and request permissions
-      final micPermission = await Permission.microphone.request();
-      if (micPermission != PermissionStatus.granted) {
-        debugPrint('VoiceNotesService: Microphone permission denied');
-        return false;
+      // Check and request permissions (skip permission_handler on web)
+      if (!PlatformInfo.isWeb) {
+        final micPermission = await Permission.microphone.request();
+        if (micPermission != PermissionStatus.granted) {
+          debugPrint('VoiceNotesService: Microphone permission denied');
+          return false;
+        }
       }
 
       // Initialize speech to text
@@ -181,15 +183,14 @@ class VoiceNotesService {
       await Future.delayed(const Duration(seconds: 2));
 
       // Check if file exists
-      final file = File(audioFilePath);
-      if (!await file.exists()) {
-        throw Exception('Audio file not found: $audioFilePath');
-      }
-
-      // Simulate transcription based on file duration/size
-      final fileSize = await file.length();
-      if (fileSize < 1024) {
-        return 'Audio file too short for transcription.';
+      if (!PlatformInfo.isWeb && !audioFilePath.startsWith('blob:')) {
+        if (!await PlatformFileHelper.fileExists(audioFilePath)) {
+          throw Exception('Audio file not found: $audioFilePath');
+        }
+        final fileSize = await PlatformFileHelper.fileLength(audioFilePath);
+        if (fileSize < 1024) {
+          return 'Audio file too short for transcription.';
+        }
       }
 
       // Return a realistic placeholder transcription
@@ -250,10 +251,7 @@ class VoiceNotesService {
         final voiceNote = _voiceNotes[index];
 
         // Delete audio file
-        final audioFile = File(voiceNote.audioFilePath);
-        if (await audioFile.exists()) {
-          await audioFile.delete();
-        }
+        await PlatformFileHelper.deleteFile(voiceNote.audioFilePath);
 
         // Remove from list
         _voiceNotes.removeAt(index);
@@ -289,7 +287,9 @@ class VoiceNotesService {
       // Verify audio files still exist
       final validNotes = <VoiceNote>[];
       for (final note in _voiceNotes) {
-        if (await File(note.audioFilePath).exists()) {
+        if (PlatformInfo.isWeb ||
+            note.audioFilePath.startsWith('blob:') ||
+            await PlatformFileHelper.fileExists(note.audioFilePath)) {
           validNotes.add(note);
         }
       }
@@ -317,16 +317,13 @@ class VoiceNotesService {
     }
   }
 
-  /// Get voice notes directory
-  Future<Directory> getVoiceNotesDirectory() async {
-    final appDir = await getApplicationDocumentsDirectory();
-    final voiceNotesDir = Directory('${appDir.path}/voice_notes');
-
-    if (!await voiceNotesDir.exists()) {
-      await voiceNotesDir.create(recursive: true);
-    }
-
-    return voiceNotesDir;
+  /// Get voice notes directory path (null on Web)
+  Future<String?> getVoiceNotesDirectoryPath() async {
+    final appDirPath = await PlatformFileHelper.getDocumentsDirectoryPath();
+    if (appDirPath == null) return null;
+    final voiceNotesDirPath = '$appDirPath/voice_notes';
+    await PlatformFileHelper.ensureDirectory(voiceNotesDirPath);
+    return voiceNotesDirPath;
   }
 
   /// Dispose of resources

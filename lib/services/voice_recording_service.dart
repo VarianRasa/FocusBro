@@ -1,13 +1,12 @@
 import 'dart:async';
-import 'dart:io';
+import 'package:audioplayers/audioplayers.dart' as ap;
 import 'package:flutter/foundation.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:record/record.dart';
-import 'package:just_audio/just_audio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import '../models/voice_note.dart';
 import '../utils/error_handler.dart';
+import '../utils/platform_file_helper.dart';
+import '../utils/platform_info.dart';
 
 /// Enhanced voice recording service for FocusBro
 class VoiceRecordingService extends ChangeNotifier {
@@ -17,7 +16,7 @@ class VoiceRecordingService extends ChangeNotifier {
   VoiceRecordingService._internal();
 
   final AudioRecorder _recorder = AudioRecorder();
-  final AudioPlayer _player = AudioPlayer();
+  final ap.AudioPlayer _player = ap.AudioPlayer();
   SharedPreferences? _prefs;
 
   // Recording state
@@ -30,6 +29,8 @@ class VoiceRecordingService extends ChangeNotifier {
   Duration _totalDuration = Duration.zero;
   Timer? _recordingTimer;
   StreamSubscription? _playerSubscription;
+  StreamSubscription? _durationSubscription;
+  StreamSubscription? _playerStateSubscription;
 
   // Settings
   String _audioFormat = 'aac';
@@ -70,20 +71,28 @@ class VoiceRecordingService extends ChangeNotifier {
 
   /// Setup audio player listeners
   void _setupPlayerListeners() {
-    _playerSubscription = _player.positionStream.listen((position) {
+    _playerSubscription?.cancel();
+    _durationSubscription?.cancel();
+    _playerStateSubscription?.cancel();
+
+    _playerSubscription = _player.onPositionChanged.listen((position) {
       _playbackPosition = position;
       notifyListeners();
     });
 
-    _player.durationStream.listen((duration) {
-      if (duration != null) {
-        _totalDuration = duration;
-        notifyListeners();
-      }
+    _durationSubscription = _player.onDurationChanged.listen((duration) {
+      _totalDuration = duration;
+      notifyListeners();
     });
 
-    _player.playerStateStream.listen((state) {
-      _isPlaying = state.playing;
+    _playerStateSubscription = _player.onPlayerStateChanged.listen((state) {
+      _isPlaying = state == ap.PlayerState.playing;
+      _isPaused = state == ap.PlayerState.paused;
+      if (state == ap.PlayerState.completed ||
+          state == ap.PlayerState.stopped) {
+        _isPlaying = false;
+        _isPaused = false;
+      }
       notifyListeners();
     });
   }
@@ -91,6 +100,9 @@ class VoiceRecordingService extends ChangeNotifier {
   /// Check and request microphone permission
   Future<bool> checkPermissions() async {
     try {
+      if (PlatformInfo.isWeb) {
+        return await _recorder.hasPermission();
+      }
       final status = await Permission.microphone.status;
 
       if (status.isGranted) {
@@ -123,14 +135,15 @@ class VoiceRecordingService extends ChangeNotifier {
       await stopRecording();
       await stopPlayback();
 
-      // Generate recording path
-      final recordingPath = customPath ?? await _generateRecordingPath();
+      // Generate recording path (empty string on Web; recorder returns blob URL on stop)
+      final recordingPath = PlatformInfo.isWeb
+          ? ''
+          : (customPath ?? await _generateRecordingPath());
 
-      // Configure recording settings
-      const config = RecordConfig(
-        encoder: AudioEncoder.aacLc,
-        sampleRate: 44100,
-        bitRate: 128000,
+      final config = RecordConfig(
+        encoder: PlatformInfo.isWeb ? AudioEncoder.opus : AudioEncoder.aacLc,
+        sampleRate: _sampleRate,
+        bitRate: _bitRate,
         numChannels: 1,
       );
 
@@ -138,7 +151,7 @@ class VoiceRecordingService extends ChangeNotifier {
       await _recorder.start(config, path: recordingPath);
 
       _isRecording = true;
-      _currentRecordingPath = recordingPath;
+      _currentRecordingPath = recordingPath.isEmpty ? null : recordingPath;
       _recordingDuration = Duration.zero;
 
       // Start duration timer
@@ -162,6 +175,9 @@ class VoiceRecordingService extends ChangeNotifier {
       if (!_isRecording) return _currentRecordingPath;
 
       final path = await _recorder.stop();
+      if (path != null && path.isNotEmpty) {
+        _currentRecordingPath = path;
+      }
 
       _isRecording = false;
       _recordingTimer?.cancel();
@@ -206,8 +222,16 @@ class VoiceRecordingService extends ChangeNotifier {
     try {
       await stopPlayback();
 
-      await _player.setFilePath(filePath);
-      await _player.play();
+      if (PlatformInfo.isWeb) {
+        final bytes = await PlatformFileHelper.readFileBytes(filePath);
+        if (bytes != null) {
+          await _player.play(ap.BytesSource(bytes));
+        } else {
+          await _player.play(ap.UrlSource(filePath));
+        }
+      } else {
+        await _player.play(ap.DeviceFileSource(filePath));
+      }
 
       _isPlaying = true;
       _isPaused = false;
@@ -238,7 +262,7 @@ class VoiceRecordingService extends ChangeNotifier {
   /// Resume audio playback
   Future<void> resumePlayback() async {
     try {
-      await _player.play();
+      await _player.resume();
       _isPaused = false;
       notifyListeners();
     } catch (e) {
@@ -273,7 +297,7 @@ class VoiceRecordingService extends ChangeNotifier {
   /// Set playback speed
   Future<void> setPlaybackSpeed(double speed) async {
     try {
-      await _player.setSpeed(speed);
+      await _player.setPlaybackRate(speed);
       notifyListeners();
     } catch (e) {
       ErrorHandler.logError('Failed to set playback speed', e);
@@ -283,13 +307,11 @@ class VoiceRecordingService extends ChangeNotifier {
   /// Delete audio file
   Future<bool> deleteAudioFile(String filePath) async {
     try {
-      final file = File(filePath);
-      if (await file.exists()) {
-        await file.delete();
+      final deleted = await PlatformFileHelper.deleteFile(filePath);
+      if (deleted) {
         debugPrint('VoiceRecordingService: Deleted audio file $filePath');
-        return true;
       }
-      return false;
+      return deleted;
     } catch (e) {
       ErrorHandler.logError('Failed to delete audio file', e);
       return false;
@@ -299,9 +321,18 @@ class VoiceRecordingService extends ChangeNotifier {
   /// Get audio file duration
   Future<Duration?> getAudioDuration(String filePath) async {
     try {
-      final tempPlayer = AudioPlayer();
-      await tempPlayer.setFilePath(filePath);
-      final duration = tempPlayer.duration;
+      final tempPlayer = ap.AudioPlayer();
+      if (PlatformInfo.isWeb) {
+        final bytes = await PlatformFileHelper.readFileBytes(filePath);
+        if (bytes != null) {
+          await tempPlayer.setSourceBytes(bytes);
+        } else {
+          await tempPlayer.setSourceUrl(filePath);
+        }
+      } else {
+        await tempPlayer.setSourceDeviceFile(filePath);
+      }
+      final duration = await tempPlayer.getDuration();
       await tempPlayer.dispose();
       return duration;
     } catch (e) {
@@ -312,15 +343,13 @@ class VoiceRecordingService extends ChangeNotifier {
 
   /// Generate unique recording file path
   Future<String> _generateRecordingPath() async {
-    final directory = await getApplicationDocumentsDirectory();
-    final recordingsDir = Directory('${directory.path}/voice_notes');
-
-    if (!await recordingsDir.exists()) {
-      await recordingsDir.create(recursive: true);
-    }
+    final directoryPath = await PlatformFileHelper.getDocumentsDirectoryPath();
+    final basePath = directoryPath ?? '.';
+    final recordingsDirPath = '$basePath/voice_notes';
+    await PlatformFileHelper.ensureDirectory(recordingsDirPath);
 
     final timestamp = DateTime.now().millisecondsSinceEpoch;
-    return '${recordingsDir.path}/recording_$timestamp.$_audioFormat';
+    return '$recordingsDirPath/recording_$timestamp.$_audioFormat';
   }
 
   /// Start recording duration timer
@@ -374,6 +403,8 @@ class VoiceRecordingService extends ChangeNotifier {
   void dispose() {
     _recordingTimer?.cancel();
     _playerSubscription?.cancel();
+    _durationSubscription?.cancel();
+    _playerStateSubscription?.cancel();
     _recorder.dispose();
     _player.dispose();
     super.dispose();

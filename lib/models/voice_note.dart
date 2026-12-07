@@ -1,4 +1,4 @@
-import 'dart:io';
+import '../utils/platform_file_helper.dart';
 
 const Object _voiceNoteUnset = Object();
 
@@ -129,13 +129,13 @@ class VoiceNote {
 
   /// Check if audio file exists
   bool get audioFileExists {
-    return File(audioFilePath).existsSync();
+    return PlatformFileHelper.fileExistsSync(audioFilePath);
   }
 
   /// Get file size in bytes
   int get fileSizeBytes {
     try {
-      return File(audioFilePath).lengthSync();
+      return PlatformFileHelper.fileLengthSync(audioFilePath);
     } catch (e) {
       return 0;
     }

@@ -1,9 +1,9 @@
 import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import '../utils/platform_info.dart';
 
 class DataCollectionService extends ChangeNotifier {
   static DataCollectionService? _instance;
@@ -262,7 +262,7 @@ class DataCollectionService extends ChangeNotifier {
     try {
       final info = <String, dynamic>{};
 
-      if (Platform.isAndroid) {
+      if (PlatformInfo.isAndroid) {
         final androidInfo = await _deviceInfo.androidInfo;
         info.addAll({
           'platform': 'Android',
@@ -271,7 +271,7 @@ class DataCollectionService extends ChangeNotifier {
           'manufacturer': androidInfo.manufacturer,
           'brand': androidInfo.brand,
         });
-      } else if (Platform.isIOS) {
+      } else if (PlatformInfo.isIOS) {
         final iosInfo = await _deviceInfo.iosInfo;
         info.addAll({
           'platform': 'iOS',
@@ -279,6 +279,21 @@ class DataCollectionService extends ChangeNotifier {
           'model': iosInfo.model,
           'name': iosInfo.name,
         });
+      } else if (PlatformInfo.isWindows) {
+        final windowsInfo = await _deviceInfo.windowsInfo;
+        info.addAll({
+          'platform': 'Windows',
+          'product_name': windowsInfo.productName,
+          'build_number': windowsInfo.buildNumber,
+        });
+      } else if (PlatformInfo.isWeb) {
+        final webInfo = await _deviceInfo.webBrowserInfo;
+        info.addAll({
+          'platform': 'Web',
+          'browser': webInfo.browserName.name,
+        });
+      } else {
+        info['platform'] = PlatformInfo.operatingSystem;
       }
 
       _collectedData['device_info'] = info;

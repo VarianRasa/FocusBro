@@ -3,8 +3,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/session_notification_data.dart';
+import '../utils/platform_info.dart';
 import '../utils/session_notification_messages.dart';
 import '../utils/error_handler.dart';
+import 'notification_resources.dart';
 
 /// Enhanced notification service for session completion
 class SessionNotificationService extends ChangeNotifier {
@@ -66,17 +68,25 @@ class SessionNotificationService extends ChangeNotifier {
 
   /// Initialize notification settings
   Future<void> _initializeNotifications() async {
+    if (!PlatformInfo.supportsLocalNotifications) return;
+
     const androidSettings =
-        AndroidInitializationSettings('@mipmap/ic_launcher');
+        AndroidInitializationSettings('@drawable/$androidNotificationIcon');
     const iosSettings = DarwinInitializationSettings(
       requestAlertPermission: true,
       requestBadgePermission: true,
       requestSoundPermission: true,
     );
+    const windowsSettings = WindowsInitializationSettings(
+      appName: 'FocusBro',
+      appUserModelId: 'com.focusbro.desktop',
+      guid: 'd49b0314-ee7a-4626-bf79-97cdb8a991bb',
+    );
 
     const initSettings = InitializationSettings(
       android: androidSettings,
       iOS: iosSettings,
+      windows: windowsSettings,
     );
 
     await _notifications.initialize(
@@ -85,7 +95,9 @@ class SessionNotificationService extends ChangeNotifier {
     );
 
     // Create notification channels for Android
-    await _createNotificationChannels();
+    if (PlatformInfo.isAndroid) {
+      await _createNotificationChannels();
+    }
   }
 
   /// Create notification channels
@@ -160,7 +172,11 @@ class SessionNotificationService extends ChangeNotifier {
   /// Show session completion notification
   Future<void> showSessionCompleteNotification(
       SessionNotificationData data) async {
-    if (!_isInitialized || !_sessionNotificationsEnabled) return;
+    if (!_isInitialized ||
+        !_sessionNotificationsEnabled ||
+        !PlatformInfo.supportsLocalNotifications) {
+      return;
+    }
 
     try {
       final title = SessionNotificationMessages.getNotificationTitle(data);
@@ -190,7 +206,7 @@ class SessionNotificationService extends ChangeNotifier {
         priority: Priority.high,
         enableVibration: _vibrationEnabled,
         playSound: _soundEnabled,
-        icon: '@mipmap/ic_launcher',
+        icon: '@drawable/$androidNotificationIcon',
         actions: _buildNotificationActions(data),
       );
 
@@ -203,6 +219,7 @@ class SessionNotificationService extends ChangeNotifier {
       final details = NotificationDetails(
         android: androidDetails,
         iOS: iosDetails,
+        windows: const WindowsNotificationDetails(),
       );
 
       final payload = jsonEncode({
@@ -237,12 +254,10 @@ class SessionNotificationService extends ChangeNotifier {
         const AndroidNotificationAction(
           'view_stats',
           'View Stats',
-          icon: DrawableResourceAndroidBitmap('@drawable/ic_stats'),
         ),
         const AndroidNotificationAction(
           'celebrate',
           'Celebrate',
-          icon: DrawableResourceAndroidBitmap('@drawable/ic_celebration'),
         ),
       ]);
     } else {
@@ -251,7 +266,6 @@ class SessionNotificationService extends ChangeNotifier {
           const AndroidNotificationAction(
             'take_break',
             'Take Break',
-            icon: DrawableResourceAndroidBitmap('@drawable/ic_break'),
           ),
         );
       } else {
@@ -259,7 +273,6 @@ class SessionNotificationService extends ChangeNotifier {
           const AndroidNotificationAction(
             'start_next',
             'Start Next',
-            icon: DrawableResourceAndroidBitmap('@drawable/ic_play'),
           ),
         );
       }
@@ -268,7 +281,6 @@ class SessionNotificationService extends ChangeNotifier {
         const AndroidNotificationAction(
           'view_stats',
           'View Stats',
-          icon: DrawableResourceAndroidBitmap('@drawable/ic_stats'),
         ),
       );
     }
@@ -279,11 +291,12 @@ class SessionNotificationService extends ChangeNotifier {
   /// Schedule follow-up motivational notification
   Future<void> _scheduleFollowUpNotification(
       SessionNotificationData data) async {
-    if (!_motivationalNotificationsEnabled) return;
+    if (!_motivationalNotificationsEnabled ||
+        !PlatformInfo.supportsLocalNotifications) {
+      return;
+    }
 
     try {
-      final followUpTime =
-          DateTime.now().add(Duration(minutes: _followUpDelayMinutes));
       final suggestion =
           SessionNotificationMessages.getNextSessionSuggestion(data);
       final greeting = SessionNotificationMessages.getTimeBasedGreeting();
@@ -296,7 +309,7 @@ class SessionNotificationService extends ChangeNotifier {
         priority: Priority.defaultPriority,
         enableVibration: false,
         playSound: false,
-        icon: '@mipmap/ic_launcher',
+        icon: '@drawable/$androidNotificationIcon',
       );
 
       const iosDetails = DarwinNotificationDetails(
@@ -308,6 +321,7 @@ class SessionNotificationService extends ChangeNotifier {
       const details = NotificationDetails(
         android: androidDetails,
         iOS: iosDetails,
+        windows: WindowsNotificationDetails(),
       );
 
       // Note: For simplicity, showing immediate notification instead of scheduling

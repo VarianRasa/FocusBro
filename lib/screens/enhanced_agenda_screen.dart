@@ -1,10 +1,10 @@
 import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:pdf/pdf.dart' show PdfPageFormat;
 import 'package:pdf/widgets.dart' as pw;
 import 'package:provider/provider.dart';
+import '../utils/platform_file_helper.dart';
 import '../models/task_model.dart';
 
 import '../models/notification_settings.dart';
@@ -2118,36 +2118,40 @@ class _EnhancedAgendaScreenState extends State<EnhancedAgendaScreen>
         final document = pw.Document();
         document.addPage(
           pw.MultiPage(
-            pageFormat: pw.PdfPageFormat.a4,
+            pageFormat: PdfPageFormat.a4,
             build: (context) => [
               pw.Header(level: 0, child: pw.Text(title)),
               pw.Text(content, style: const pw.TextStyle(fontSize: 9)),
             ],
           ),
         );
-        final directory = await getTemporaryDirectory();
-        final file = File(
-          '${directory.path}/focusbro_tasks_${DateTime.now().millisecondsSinceEpoch}.pdf',
-        );
-        await file.writeAsBytes(await document.save(), flush: true);
-        await Share.shareXFiles(
-          [XFile(file.path, mimeType: 'application/pdf')],
+        final pdfBytes = await document.save();
+        await PlatformFileHelper.shareBytesOrFile(
+          bytes: pdfBytes,
+          fileName:
+              'focusbro_tasks_${DateTime.now().millisecondsSinceEpoch}.pdf',
+          mimeType: 'application/pdf',
           text: title,
         );
-      } else if (kIsWeb) {
-        await Share.share(content, subject: title);
       } else {
         final extension = switch (format) {
           'csv' => 'csv',
           'json' => 'json',
           _ => 'txt',
         };
-        final directory = await getTemporaryDirectory();
-        final file = File(
-          '${directory.path}/focusbro_tasks_${DateTime.now().millisecondsSinceEpoch}.$extension',
+        final mimeType = switch (format) {
+          'csv' => 'text/csv',
+          'json' => 'application/json',
+          _ => 'text/plain',
+        };
+        await PlatformFileHelper.shareBytesOrFile(
+          bytes: utf8.encode(content),
+          fileName:
+              'focusbro_tasks_${DateTime.now().millisecondsSinceEpoch}.$extension',
+          mimeType: mimeType,
+          text: title,
+          subject: title,
         );
-        await file.writeAsString(content, flush: true);
-        await Share.shareXFiles([XFile(file.path)], text: title);
       }
     } catch (error) {
       if (mounted) {

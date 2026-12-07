@@ -1,12 +1,13 @@
 import 'dart:convert';
 import 'dart:math';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import '../utils/cache_manager.dart';
+import '../utils/platform_info.dart';
 import '../repositories/focus_repository.dart';
+import '../models/task_model.dart';
 import '../services/task_service.dart';
 
 /// Analytics service for tracking user behavior and providing insights
@@ -102,7 +103,7 @@ class AnalyticsService extends ChangeNotifier {
       'start_time': _sessionStartTime!.toIso8601String(),
       'app_version': _packageInfo?.version ?? 'unknown',
       'build_number': _packageInfo?.buildNumber ?? 'unknown',
-      'platform': Platform.operatingSystem,
+      'platform': PlatformInfo.operatingSystem,
       'device_info': await _getDeviceInfo(),
     };
   }
@@ -117,7 +118,7 @@ class AnalyticsService extends ChangeNotifier {
     try {
       final info = <String, dynamic>{};
 
-      if (Platform.isAndroid) {
+      if (PlatformInfo.isAndroid) {
         final androidInfo = await _deviceInfo.androidInfo;
         info.addAll({
           'platform': 'Android',
@@ -127,7 +128,7 @@ class AnalyticsService extends ChangeNotifier {
           'manufacturer': androidInfo.manufacturer,
           'brand': androidInfo.brand,
         });
-      } else if (Platform.isIOS) {
+      } else if (PlatformInfo.isIOS) {
         final iosInfo = await _deviceInfo.iosInfo;
         info.addAll({
           'platform': 'iOS',
@@ -136,6 +137,21 @@ class AnalyticsService extends ChangeNotifier {
           'name': iosInfo.name,
           'system_name': iosInfo.systemName,
         });
+      } else if (PlatformInfo.isWindows) {
+        final windowsInfo = await _deviceInfo.windowsInfo;
+        info.addAll({
+          'platform': 'Windows',
+          'product_name': windowsInfo.productName,
+          'build_number': windowsInfo.buildNumber,
+        });
+      } else if (PlatformInfo.isWeb) {
+        final webInfo = await _deviceInfo.webBrowserInfo;
+        info.addAll({
+          'platform': 'Web',
+          'browser': webInfo.browserName.name,
+        });
+      } else {
+        info['platform'] = PlatformInfo.operatingSystem;
       }
 
       return info;
@@ -1299,6 +1315,30 @@ class AnalyticsService extends ChangeNotifier {
     } catch (e) {
       return {};
     }
+  }
+
+  /// Build a weekly intelligence summary for diagnostics and release checks.
+  Future<Map<String, dynamic>> getWeeklyIntelligenceReport() async {
+    final summary = await getWeeklySummary();
+    final totalFocusSeconds = (summary['totalFocusTime'] as num?)?.toInt() ?? 0;
+    final weekCutoff = DateTime.now().subtract(const Duration(days: 7));
+    var tasksCompleted = 0;
+    try {
+      await _taskService.initialize();
+      tasksCompleted = _taskService.tasks.where((task) {
+        final completedAt = task.completedAt;
+        return task.status == TaskStatus.completed &&
+            (completedAt == null || completedAt.isAfter(weekCutoff));
+      }).length;
+    } catch (_) {
+      tasksCompleted = 0;
+    }
+    return {
+      'currentFocusMinutes': (totalFocusSeconds / 60).round(),
+      'tasksCompleted': tasksCompleted,
+      'totalSessions': (summary['totalSessions'] as num?)?.toInt() ?? 0,
+      'activeDays': (summary['activeDays'] as num?)?.toInt() ?? 0,
+    };
   }
 }
 
